@@ -10,12 +10,30 @@ const codingPath = path.join(root, "docs", "coding-practice.html");
 const indexPath = path.join(root, "docs", "index.html");
 const mockPath = path.join(root, "docs", "mock-assessment.html");
 const mockScriptPath = path.join(root, "docs", "mock-assessment.js");
+const stylesPath = path.join(root, "docs", "styles.css");
+const themeScriptPath = path.join(root, "docs", "theme-toggle.js");
+const bookNavigationPath = path.join(root, "docs", "book-navigation.js");
+const readmePath = path.join(root, "README.md");
+const packagePath = path.join(root, "package.json");
+const workflowPath = path.join(root, ".github", "workflows", "validate.yml");
+const reductionLabPath = path.join(root, "labs", "reduction", "reduction_lab.cu");
+const profilerToolPath = path.join(root, "tools", "ncu_compare.py");
+const profilerTestPath = path.join(root, "tests", "test_ncu_compare.py");
 
 const skillsHtml = fs.readFileSync(skillsPath, "utf8");
 const codingHtml = fs.readFileSync(codingPath, "utf8");
 const indexHtml = fs.readFileSync(indexPath, "utf8");
 const mockHtml = fs.readFileSync(mockPath, "utf8");
 const mockScript = fs.readFileSync(mockScriptPath, "utf8");
+const stylesCss = fs.readFileSync(stylesPath, "utf8");
+const themeScript = fs.readFileSync(themeScriptPath, "utf8");
+const bookNavigation = fs.readFileSync(bookNavigationPath, "utf8");
+const readme = fs.readFileSync(readmePath, "utf8");
+const packageJson = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+const workflow = fs.readFileSync(workflowPath, "utf8");
+const reductionLab = fs.readFileSync(reductionLabPath, "utf8");
+const profilerTool = fs.readFileSync(profilerToolPath, "utf8");
+const profilerTest = fs.readFileSync(profilerTestPath, "utf8");
 const errors = [];
 
 function check(condition, message) {
@@ -69,6 +87,18 @@ function validateCountClaims(html, file, pattern, actual, minimumClaims, label) 
 
 const dataMatch = skillsHtml.match(/const quizData = ([\s\S]*?);\s*\n\s*const state =/);
 check(dataMatch, "Could not locate the inline quizData object.");
+
+const inlineQuizScripts = [...skillsHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
+  .map(match => match[1])
+  .filter(source => source.trim());
+check(inlineQuizScripts.length === 1, `Expected one inline quiz script; found ${inlineQuizScripts.length}.`);
+inlineQuizScripts.forEach((source, index) => {
+  try {
+    new vm.Script(source, { filename: `gpu-kernel-skills.inline-${index + 1}.js` });
+  } catch (error) {
+    errors.push(`Inline quiz script ${index + 1} is not valid JavaScript: ${error.message}`);
+  }
+});
 
 let quizData = {};
 if (dataMatch) {
@@ -319,8 +349,115 @@ check(mockScript.includes('finalizeSubmission("expired"'), "Mock application mus
 check(mockScript.includes("response.textContent ="), "Mock evaluator must render candidate responses with textContent.");
 check(!/response\.innerHTML\s*=/.test(mockScript), "Mock evaluator must not inject candidate responses with innerHTML.");
 check(mockScript.includes("new Blob("), "Mock application must support JSON export.");
+check(mockHtml.includes('id="export-draft"'), "Mock assessment must offer export during an active attempt.");
+check(mockScript.includes('["active", "submitted"].includes(state.status)'), "Mock export must support both active and submitted attempts.");
 check(mockScript.includes("localStorage.removeItem(STORAGE_KEY)"), "Mock application retake must clear saved attempt state.");
 check(mockScript.includes('wordCount > 200'), "Mock application must surface decision memos over the 200-word contract.");
+check(/name="practice-mode" value="untimed" checked/.test(mockHtml), "Untimed practice must be the mock assessment default.");
+check(/name="prompt-mode" value="guided" checked/.test(mockHtml) && /name="prompt-mode" value="blind"/.test(mockHtml), "Mock assessment must offer guided and blind prompt modes.");
+check(mockScript.includes("const STATE_VERSION = 4"), "Mock saved-state schema must use the field-merge version 4 format.");
+check(mockScript.includes("const ANSWER_LIMITS = Object.freeze("), "Mock application must enforce per-answer storage limits.");
+check(mockScript.includes("function sanitizeState(") && mockScript.includes("function sanitizeAnswer("), "Mock application must sanitize restored state and candidate answers.");
+check(mockScript.includes('["unscored", "none", "partial", "full"]'), "Mock rubric must distinguish unscored criteria from anchored none/partial/full scoring.");
+check(mockScript.includes("criterion.points / 2"), "Mock partial-credit scoring must award half of a criterion's points.");
+check(mockScript.includes("handleStorageChange") && mockScript.includes("shouldAdoptRemoteState"), "Mock persistence must prevent stale tabs from overwriting a submitted or newer attempt.");
+check(mockScript.includes("fieldUpdatedAt") && mockScript.includes("mergeConcurrentState"), "Mock persistence must merge independent same-attempt field edits across tabs.");
+check(mockScript.includes("reconcileSubmissionTransition") && mockScript.includes("sourceTimestampCutoff"), "Mock submission must merge candidate edits saved before the terminal submission timestamp.");
+check(/\(event\.key\s*!==\s*STORAGE_KEY\s*&&\s*event\.key\s*!==\s*null\)/.test(mockScript), "Mock persistence must react when another tab clears all local storage.");
+
+const mockFiniteTimestampFunction = mockScript.match(/function finiteTimestamp\([\s\S]*?\n  \}/)?.[0] ?? "";
+const mockSameAttemptFunction = mockScript.match(/function isSameAttempt\([\s\S]*?\n  \}/)?.[0] ?? "";
+const mockMergeFunction = mockScript.match(/function mergeConcurrentState\([\s\S]*?\n  \}/)?.[0] ?? "";
+const mockSubmissionMergeFunction = mockScript.match(/function reconcileSubmissionTransition\([\s\S]*?\n  \}/)?.[0] ?? "";
+if (
+  mockFiniteTimestampFunction &&
+  mockSameAttemptFunction &&
+  mockMergeFunction &&
+  mockSubmissionMergeFunction
+) {
+  try {
+    const mockMergeProbe = vm.runInNewContext(`
+      const MAX_DATE_TIMESTAMP = 8640000000000000;
+      const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+      ${mockFiniteTimestampFunction}
+      ${mockSameAttemptFunction}
+      ${mockMergeFunction}
+      ${mockSubmissionMergeFunction}
+      const base = Date.now() - 10000;
+      const makeState = (status, submittedAt, answers, answerTimes) => ({
+        attemptEpoch: base,
+        attemptId: "same-attempt",
+        status,
+        submittedAt,
+        answers: { ...answers },
+        review: {},
+        rubric: {},
+        evaluatorNotes: {},
+        fieldUpdatedAt: {
+          answers: { ...answerTimes },
+          review: {},
+          rubric: {},
+          evaluatorNotes: {}
+        },
+        updatedAt: Math.max(base, ...Object.values(answerTimes))
+      });
+
+      let state = makeState(
+        "submitted",
+        base + 3000,
+        { t1: "submitting tab" },
+        { t1: base + 1000 }
+      );
+      const activeRemote = makeState(
+        "active",
+        null,
+        { t2: "saved before submit" },
+        { t2: base + 2000 }
+      );
+      const submittingResult = reconcileSubmissionTransition(activeRemote);
+      const submittingAnswers = { ...state.answers };
+
+      state = makeState(
+        "active",
+        null,
+        { t2: "unsaved before submit", t3: "typed after submit" },
+        { t2: base + 2000, t3: base + 4000 }
+      );
+      const submittedRemote = makeState(
+        "submitted",
+        base + 3000,
+        { t1: "remote terminal" },
+        { t1: base + 1000 }
+      );
+      const receivingResult = reconcileSubmissionTransition(submittedRemote);
+      ({
+        submittingNeedsPersist: submittingResult.needsPersist,
+        submittingAnswers,
+        receivingStatus: state.status,
+        receivingNeedsPersist: receivingResult.needsPersist,
+        receivingAnswers: { ...state.answers }
+      });
+    `, Object.create(null), { timeout: 1000 });
+    check(
+      mockMergeProbe.submittingNeedsPersist &&
+        mockMergeProbe.submittingAnswers.t1 === "submitting tab" &&
+        mockMergeProbe.submittingAnswers.t2 === "saved before submit",
+      "A submitting mock tab must merge candidate fields saved by an active tab before submission."
+    );
+    check(
+      mockMergeProbe.receivingStatus === "submitted" &&
+        mockMergeProbe.receivingNeedsPersist &&
+        mockMergeProbe.receivingAnswers.t1 === "remote terminal" &&
+        mockMergeProbe.receivingAnswers.t2 === "unsaved before submit" &&
+        !Object.prototype.hasOwnProperty.call(mockMergeProbe.receivingAnswers, "t3"),
+      "A mock tab receiving submission must keep pre-submission edits, discard post-submission edits, and preserve terminal status."
+    );
+  } catch (error) {
+    errors.push(`Could not exercise mock submission-transition merging: ${error.message}`);
+  }
+}
+check(mockScript.includes('event.key !== "Escape"'), "Mock submission and reset disclosures must support Escape.");
+check(mockHtml.includes("Privacy and retention:"), "Mock assessment needs a local-data retention disclosure.");
 
 const htmlDocuments = [
   { name: "index.html", filePath: indexPath, html: indexHtml },
@@ -335,6 +472,34 @@ for (const document of htmlDocuments) {
   const ids = [...document.html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   check(new Set(ids).size === ids.length, `${document.name} contains duplicate id attributes.`);
   idsByPath.set(document.filePath, new Set(ids));
+
+  check(/^<!doctype html>/i.test(document.html), `${document.name} must start with an HTML doctype.`);
+  check(/<html\b[^>]*\blang="en"/i.test(document.html), `${document.name} must declare its English document language.`);
+  check(/<meta\b[^>]*name="viewport"[^>]*>/i.test(document.html), `${document.name} needs a responsive viewport declaration.`);
+  check((document.html.match(/<h1\b/gi) ?? []).length === 1, `${document.name} must contain exactly one h1.`);
+  check(/<a\b[^>]*class="skip-link"[^>]*href="#main"[^>]*>/i.test(document.html), `${document.name} needs a skip link to #main.`);
+  const mainTag = document.html.match(/<main\b[^>]*\bid="main"[^>]*>/i)?.[0] ?? "";
+  check(Boolean(mainTag), `${document.name} needs <main id="main">.`);
+  check(/\btabindex="-1"/i.test(mainTag), `${document.name} main target must be programmatically focusable.`);
+  check(/<nav\b[^>]*class="site-nav"[^>]*aria-label="Site navigation"/i.test(document.html), `${document.name} needs the compact site navigation.`);
+  check(/<nav\b[^>]*class="page-nav"[^>]*aria-label="On this page"/i.test(document.html), `${document.name} needs a separate on-page navigation.`);
+  check(/<footer\b[\s\S]*?<\/footer>/i.test(document.html), `${document.name} needs a footer.`);
+  check(!/\b(?:works|usable)\s+offline\b/i.test(document.html), `${document.name} must not imply that the hosted URL is automatically available offline.`);
+
+  const themeLoads = [...document.html.matchAll(/<script\b[^>]*src="\.?\/?theme-toggle\.js"[^>]*><\/script>/gi)];
+  check(themeLoads.length === 1, `${document.name} must load theme-toggle.js exactly once; found ${themeLoads.length}.`);
+  const headEnd = document.html.search(/<\/head>/i);
+  check(themeLoads.length === 1 && themeLoads[0].index < headEnd, `${document.name} must load theme-toggle.js in the head to avoid a theme flash.`);
+  const bookNavigationLoads = [...document.html.matchAll(/<script\b[^>]*src="\.?\/?book-navigation\.js"[^>]*><\/script>/gi)];
+  check(bookNavigationLoads.length === 1, `${document.name} must load book-navigation.js exactly once; found ${bookNavigationLoads.length}.`);
+  check(
+    bookNavigationLoads.length === 1 && bookNavigationLoads[0].index < headEnd,
+    `${document.name} must load book-navigation.js in the head so the shared reader shell is available.`
+  );
+
+  for (const buttonMatch of document.html.matchAll(/<button\b([^>]*)>/gi)) {
+    check(/\btype="(?:button|submit|reset)"/i.test(buttonMatch[1]), `${document.name} has a static button without an explicit type: ${buttonMatch[0]}`);
+  }
 
   for (const figureMatch of document.html.matchAll(/<figure\b([^>]*)>([\s\S]*?)<\/figure>/gi)) {
     const attributes = figureMatch[1];
@@ -404,6 +569,151 @@ validateCountClaims(indexHtml, "docs/index.html", /\b(\d+)\s+(?:practice\s+)?que
 validateCountClaims(codingHtml, "docs/coding-practice.html", /\b(\d+)\s+(?:practice\s+)?questions\b/gi, quizCount, 1, "quiz");
 validateCountClaims(indexHtml, "docs/index.html", /\b(\d+)\s+(?:kernel-writing\s+problems|kernels\s+with\s+solutions)\b/gi, codingProblems.length, 1, "coding-problem");
 validateCountClaims(codingHtml, "docs/coding-practice.html", /\b(\d+)\s+(?:kernel-writing\s+problems|kernels\s+with\s+solutions)\b/gi, codingProblems.length, 2, "coding-problem");
+
+const combinedHtml = htmlDocuments.map(document => document.html).join("\n");
+const forbiddenCourseText = [
+  ["Isaac Sim", "Unrelated Isaac Sim content must not appear in this CUDA course."],
+  ["No grid-wide barrier exists inside a kernel", "Grid synchronization guidance must account for valid cooperative grid synchronization."],
+  ["hides as much latency as", "ILP guidance must not claim a fixed equivalence with thread-level parallelism."],
+  ["latency fully hidden", "Pipeline diagrams must not claim that latency is universally fully hidden."],
+  ["formats mirror real assessments", "The course must not imply knowledge of an unverified assessment format."],
+  ["this assessment tests", "The course must not imply access to private or verified assessment content."],
+  ["microsoft.github.io/DirectX-Specs/d3d/HLSL_ShaderModel6_0.html", "The retired Shader Model 6.0 deep link must be replaced."],
+  ["nvidia.github.io/cccl/libcudacxx/", "The retired libcu++ documentation URL must be replaced."],
+  ["nvidia.github.io/cccl/unstable/cub/api_docs/device_wide.html", "The retired CUB device-wide URL must be replaced."]
+];
+for (const [phrase, message] of forbiddenCourseText) {
+  check(!combinedHtml.includes(phrase), message);
+}
+check(!/background:\s*var\(--accent\)[^;}]*;\s*color:\s*#(?:fff|ffffff)\b/i.test(combinedHtml), "Inline accent buttons must use the theme-aware --on-accent token.");
+
+check(stylesCss.includes('--on-accent:'), "Shared styles must define an on-accent foreground token.");
+check(/:root\[data-site-theme="light"\]/.test(stylesCss), "Shared styles must define an explicit light theme.");
+check(/:root\[data-site-theme="dark"\]/.test(stylesCss), "Shared styles must define an explicit dark theme.");
+check(/:focus-visible/.test(stylesCss), "Shared styles must expose keyboard focus.");
+check(/\.gfx-scroll[\s\S]*overflow-x:\s*auto/.test(skillsHtml + stylesCss), "Dense diagrams need a horizontally scrollable mobile wrapper.");
+check(themeScript.includes('const THEMES = ["system", "light", "dark"]'), "Theme control must cycle system, light, and dark modes.");
+check(themeScript.includes('matchMedia("(prefers-color-scheme: dark)")'), "System theme mode must follow the OS color preference.");
+check(themeScript.includes("root.dataset.siteTheme"), "Theme control must apply an explicit root data attribute.");
+check(themeScript.includes("localStorage.removeItem(KEY)"), "Returning to system theme must clear the explicit saved override.");
+check(bookNavigation.includes('className = "reader-header topbar"'), "Book navigation must construct the shared reader header.");
+check(bookNavigation.includes('className, "book-sidebar"') || bookNavigation.includes('"aside", "book-sidebar"'), "Book navigation must construct the chapter sidebar.");
+check(bookNavigation.includes("IntersectionObserver"), "Book navigation must keep the visible section synchronized with the chapter rail.");
+check(bookNavigation.includes("reading-progress-bar"), "Book navigation must expose reading progress.");
+check(bookNavigation.includes("sidebar-open") && bookNavigation.includes("Escape"), "Book navigation must provide an accessible mobile drawer.");
+check(/\.book-sidebar[\s\S]*position:\s*sticky/.test(stylesCss), "Shared styles must keep the desktop chapter rail visible while reading.");
+check(/@media \(max-width:\s*1020px\)[\s\S]*\.book-sidebar[\s\S]*position:\s*fixed/.test(stylesCss), "Shared styles must convert the chapter rail to a mobile drawer.");
+check(/\.chapter-hero h1[\s\S]*font-size:\s*clamp/.test(stylesCss), "Book pages must use a responsive reading-title scale.");
+
+check(skillsHtml.includes("stableQuestionId("), "Quiz application must generate stable question IDs for persisted mastery.");
+check(skillsHtml.includes("QUIZ_PROGRESS_KEY"), "Quiz application must use a versioned persistence key.");
+check(skillsHtml.includes("const QUIZ_PROGRESS_VERSION = 4"), "Quiz saved progress must use the replica-merge version 4 format.");
+check(skillsHtml.includes('id="retry-missed"'), "Quiz application must offer a retry-missed round.");
+check(skillsHtml.includes('id="reset-mastery"'), "Quiz application must offer a saved-progress reset.");
+check(skillsHtml.includes('aria-pressed="false"'), "Quiz answer controls must expose their pressed state.");
+check(skillsHtml.includes('buildOptionsBox(prepared, "radiogroup")'), "Single-answer quiz controls must expose radio-group semantics.");
+check(skillsHtml.includes('window.addEventListener("storage"'), "Quiz progress must synchronize across open tabs.");
+check(skillsHtml.includes("mergeProgressStates("), "Quiz progress must merge independent cross-tab answers.");
+check(skillsHtml.includes("QUIZ_REPLICA_ID") && skillsHtml.includes("mergeQuestionRecords("), "Quiz progress must retain concurrent attempts on the same question.");
+check(/event\.key\s*!==\s*QUIZ_PROGRESS_KEY\s*&&\s*event\.key\s*!==\s*null/.test(skillsHtml), "Quiz progress must react when another tab clears all local storage.");
+check(skillsHtml.includes("Latest correct:"), "Quiz history must distinguish latest correctness from ever-correct history.");
+check(/function\s+sanitizeProgress/.test(skillsHtml), "Quiz application must sanitize restored mastery records.");
+const stableIdFunction = skillsHtml.match(/function stableQuestionId\([\s\S]*?\n\}/)?.[0] ?? "";
+check(
+  /item\.options\s*\?\s*item\.options\b/.test(stableIdFunction) ||
+    /option\s*=>\s*\[\s*option\[0\]\s*,\s*option\[1\]\s*\]/.test(stableIdFunction),
+  "Stable quiz IDs must fingerprint answer correctness as well as option labels."
+);
+
+const timestampFunction = skillsHtml.match(/function timestampMs\([\s\S]*?\n\}/)?.[0] ?? "";
+const aggregateRecordFunction = skillsHtml.match(/function aggregateQuestionRecord\([\s\S]*?\n\}/)?.[0] ?? "";
+const mergeRecordFunction = skillsHtml.match(/function mergeQuestionRecords\([\s\S]*?\n\}/)?.[0] ?? "";
+const mergeFunction = skillsHtml.match(/function mergeProgressStates\([\s\S]*?\n\}/)?.[0] ?? "";
+if (timestampFunction && aggregateRecordFunction && mergeRecordFunction && mergeFunction) {
+  try {
+    const mergeProbe = vm.runInNewContext(`
+      const QUIZ_PROGRESS_VERSION = 4;
+      const MAX_SAVED_ATTEMPTS = 1000000;
+      const MAX_REPLICAS_PER_QUESTION = 128;
+      const QUIZ_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+      ${timestampFunction}
+      ${aggregateRecordFunction}
+      ${mergeRecordFunction}
+      ${mergeFunction}
+      const left = {
+        resetAt: "",
+        items: {
+          q1: aggregateQuestionRecord({
+            pageA: { attempts: 1, correctAttempts: 1, lastCorrect: true, updatedAt: "2026-01-01T00:00:01.000Z", resetAt: "" }
+          }, "")
+        }
+      };
+      const right = {
+        resetAt: "",
+        items: {
+          q1: aggregateQuestionRecord({
+            pageB: { attempts: 1, correctAttempts: 0, lastCorrect: false, updatedAt: "2026-01-01T00:00:02.000Z", resetAt: "" }
+          }, ""),
+          q2: aggregateQuestionRecord({
+            pageB: { attempts: 1, correctAttempts: 1, lastCorrect: true, updatedAt: "2026-01-01T00:00:02.000Z", resetAt: "" }
+          }, "")
+        }
+      };
+      const combined = mergeProgressStates(left, right);
+      const reset = mergeProgressStates(combined, {
+        resetAt: "2026-01-01T00:00:03.000Z",
+        items: {}
+      });
+      const afterReset = mergeProgressStates(reset, {
+        resetAt: "2026-01-01T00:00:03.000Z",
+        items: {
+          q3: aggregateQuestionRecord({
+            pageC: { attempts: 1, correctAttempts: 1, lastCorrect: true, updatedAt: "2026-01-01T00:00:04.000Z", resetAt: "2026-01-01T00:00:03.000Z" }
+          }, "2026-01-01T00:00:03.000Z")
+        }
+      });
+      ({
+        combinedIds: Object.keys(combined.items).sort(),
+        sameQuestionAttempts: combined.items.q1.attempts,
+        sameQuestionCorrectAttempts: combined.items.q1.correctAttempts,
+        sameQuestionLastCorrect: combined.items.q1.lastCorrect,
+        resetCount: Object.keys(reset.items).length,
+        afterResetIds: Object.keys(afterReset.items).sort()
+      });
+    `, Object.create(null), { timeout: 1000 });
+    check(
+      JSON.stringify(mergeProbe.combinedIds) === JSON.stringify(["q1", "q2"]),
+      "Cross-tab quiz merge must preserve answers to different questions."
+    );
+    check(
+      mergeProbe.sameQuestionAttempts === 2 &&
+        mergeProbe.sameQuestionCorrectAttempts === 1 &&
+        mergeProbe.sameQuestionLastCorrect === false,
+      "Cross-tab quiz merge must preserve both attempts and the latest result for the same question."
+    );
+    check(mergeProbe.resetCount === 0, "A newer quiz reset must remove older cross-tab answers.");
+    check(
+      JSON.stringify(mergeProbe.afterResetIds) === JSON.stringify(["q3"]),
+      "Quiz merge must retain answers created after the latest reset."
+    );
+  } catch (error) {
+    errors.push(`Could not exercise cross-tab quiz merge behavior: ${error.message}`);
+  }
+}
+
+check(readme.includes("not affiliated with Mercor"), "README must state that the course is unofficial and unaffiliated.");
+check(readme.includes("npm test"), "README must document the repository validation command.");
+check(readme.includes("labs/README.md") && readme.includes("tools/README.md"), "README must link the executable labs and profiler utility.");
+check(packageJson.scripts?.test?.includes("check:js") && packageJson.scripts?.test?.includes("check:python") && packageJson.scripts?.test?.includes("validate"), "npm test must run JavaScript, Python, and content checks.");
+check(workflow.includes("run: npm test"), "GitHub Actions must run the same npm test command used locally.");
+check(reductionLab.includes("reference_sum("), "Reduction lab needs an independent CPU correctness oracle.");
+check(reductionLab.includes("cudaGetLastError()") && reductionLab.includes("cudaDeviceSynchronize()"), "Reduction lab must check asynchronous launch and execution failures.");
+check(reductionLab.includes("1'000'003"), "Reduction lab must keep an adversarial non-power-of-two test size.");
+check(reductionLab.includes('"atomic subnormals"') && reductionLab.includes("atomic_ftz_allowance"), "Reduction lab must test and bound per-block FP32 atomic subnormal flushing.");
+check(reductionLab.includes("if (device_output) cudaFree(device_output)"), "Reduction lab must safely clean up partially initialized CUDA resources.");
+check(reductionLab.includes("const std::vector<float> input(kCount, 1.0f)") && reductionLab.includes("constexpr double tolerance = 0.0"), "Reduction benchmark must keep its exact all-ones correctness gate.");
+check(profilerTool.includes("--launch-id") && profilerTool.includes("launch_id"), "Profiler comparator must distinguish repeated launches of the same kernel.");
+check(profilerTest.includes("test_selects_repeated_kernel_by_launch_id"), "Profiler comparator needs regression coverage for repeated kernel launches.");
 
 if (errors.length) {
   console.error(`Content validation failed with ${errors.length} error(s):`);

@@ -1,0 +1,15 @@
+{
+  "name": "mercor-cuda-preparation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Validation and maintenance scripts for an unofficial CUDA assessment-preparation course.",
+  "scripts": {
+    "check:js": "node --check docs/mock-assessment.js && node --check docs/theme-toggle.js && node --check docs/book-navigation.js && node --check scripts/validate-content.mjs",
+    "check:python": "python -m unittest discover -s tests -p \"test_*.py\"",
+    "validate": "node scripts/validate-content.mjs",
+    "test": "npm run check:js && npm run check:python && npm run validate"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
