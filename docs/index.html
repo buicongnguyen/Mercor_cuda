@@ -5,25 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Study hub for the Mercor GPU kernel optimization assessment: profiler-guided optimization, CUDA/HIP, memory hierarchy, and C++17.">
   <title>GPU Kernel Optimization Study Hub</title>
+  <script src="./theme-toggle.js"></script>
+  <script src="./book-navigation.js"></script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topbar">
     <div>
       <p class="eyebrow">GPU kernel optimization study hub</p>
       <h1>Mercor Assessment Prep</h1>
     </div>
-    <nav aria-label="Site navigation">
-      <a href="#summary">Summary</a>
-      <a href="#documents">Documents</a>
+    <nav class="site-nav" aria-label="Site navigation">
       <a href="gpu-kernel-skills.html">Skills &amp; MCQ</a>
       <a href="coding-practice.html">Coding Practice</a>
-      <a href="coding-practice.html#reasoning">Reasoning Atlas</a>
       <a href="mock-assessment.html">Mock Assessment</a>
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
+    <nav class="page-nav" aria-label="On this page">
+      <span class="page-nav-label">On this page</span>
+      <a href="#summary">Course overview</a>
+      <a href="#documents">Document library</a>
+    </nav>
+
     <section id="summary" class="section">
       <div class="intro">
         <h2>Study Goal</h2>
@@ -36,6 +42,21 @@
           The final mock adds a one-submission candidate flow and evidence-based self-evaluation so you can rehearse
           the unfamiliar-kernel work under pressure before taking the real assessment.
         </p>
+      </div>
+
+      <div class="primary-actions" aria-label="Primary course entry points">
+        <a class="course-cta" href="gpu-kernel-skills.html">
+          <strong>1 · Learn and drill</strong>
+          <span>Build the machine model, then answer 116 CUDA and profiler questions.</span>
+        </a>
+        <a class="course-cta" href="coding-practice.html">
+          <strong>2 · Solve CUDA kernels</strong>
+          <span>Use the reasoning atlas before opening any of the 16 worked solutions.</span>
+        </a>
+        <a class="course-cta" href="mock-assessment.html">
+          <strong>3 · Rehearse the assessment</strong>
+          <span>Complete six original tasks, submit once, then score the evidence in your answer.</span>
+        </a>
       </div>
 
       <div class="quick-grid">
@@ -72,7 +93,7 @@
         <article class="mini-card">
           <span class="status warning">Practice format</span>
           <h3>MCQ Drills</h3>
-          <p>116 questions in four formats — single answer, select-all-that-apply, arrange-in-order chains, and fill-in-the-blank code/command completions — many built around embedded profiler dumps and kernel code, with sourced production scenarios, explanations, per-section scores, and reshuffling retry. Works offline.</p>
+          <p>116 questions in four formats — single answer, select-all-that-apply, arrange-in-order chains, and fill-in-the-blank code/command completions — many built around embedded profiler dumps and kernel code, with sourced production scenarios, explanations, per-section scores, and reshuffling retry. Downloadable for offline study.</p>
         </article>
         <article class="mini-card">
           <span class="status warning">Assessment rehearsal</span>
@@ -111,8 +132,7 @@
   </main>
 
   <footer>
-    <p>Last updated: 2026-07-13. Unofficial study material for Mercor-focused CUDA/GPU kernel optimization preparation.</p>
+    <p>Last updated: 2026-07-25. Unofficial study material for Mercor-focused CUDA/GPU kernel optimization preparation.</p>
   </footer>
-  <script src="./theme-toggle.js"></script>
 </body>
 </html>

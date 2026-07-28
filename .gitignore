@@ -1,0 +1,15 @@
+# Local preview and tooling output
+node_modules/
+coverage/
+dist/
+build/
+*.log
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -5,11 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="An unofficial, original Mercor-style CUDA assessment practice simulation with six realistic GPU engineering tasks and a self-evaluation rubric.">
   <title>Unofficial CUDA Mock Assessment</title>
+  <script src="./theme-toggle.js"></script>
+  <script src="./book-navigation.js"></script>
   <link rel="stylesheet" href="styles.css">
   <style>
     :root { --danger-foreground:#ffffff; }
     @media (prefers-color-scheme:dark) { :root { --danger-foreground:#18202b; } }
     :root[data-site-theme="light"] { --danger-foreground:#ffffff; }
+    :root[data-site-theme="dark"] { --danger-foreground:#18202b; }
     .notice { padding:14px 16px; border:1px solid var(--warn); border-left-width:4px; border-radius:8px; background:var(--warn-soft); }
     .notice strong { color:var(--warn); }
     .brief-grid,.score-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; }
@@ -22,17 +25,20 @@
     .mode-option input { margin-top:5px; accent-color:var(--accent); }
     .mode-option strong,.mode-option span { display:block; }
     .mode-option span { margin-top:4px; color:var(--muted); font-size:13px; }
-    button.action { min-height:40px; padding:8px 14px; border:1px solid var(--accent); border-radius:6px; background:var(--accent); color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+    .privacy-note { margin:14px 0; padding:12px 14px; border-left:3px solid var(--accent); background:var(--accent-soft); color:var(--muted); font-size:13px; }
+    button.action { min-height:40px; padding:8px 14px; border:1px solid var(--accent); border-radius:6px; background:var(--accent); color:var(--on-accent); font:inherit; font-weight:700; cursor:pointer; }
     button.action:hover { background:var(--accent-strong); border-color:var(--accent-strong); }
     button.action.secondary { border-color:var(--line); background:var(--panel); color:var(--text); }
     button.action.secondary:hover { border-color:var(--accent); background:var(--accent-soft); color:var(--accent-strong); }
     button.action.danger { border-color:var(--warn); background:var(--warn); color:var(--danger-foreground); }
     :root[data-site-theme="light"] button.action.danger { border-color:#835500; background:#835500; }
     button.action:disabled { cursor:not-allowed; opacity:.55; }
-    .assessment-bar { position:sticky; top:0; z-index:8; display:grid; grid-template-columns:repeat(4,minmax(110px,1fr)) auto; gap:8px; align-items:center; margin:0 0 18px; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); box-shadow:var(--shadow); }
+    .assessment-bar { position:sticky; top:0; z-index:8; display:grid; grid-template-columns:repeat(5,minmax(100px,1fr)) auto auto; gap:8px; align-items:center; margin:0 0 18px; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); box-shadow:var(--shadow); }
     .status-cell { min-width:0; padding:4px 8px; }
     .status-cell span { display:block; color:var(--muted); font-size:11px; font-weight:700; text-transform:uppercase; }
     .status-cell strong,.status-cell time { display:block; overflow:hidden; color:var(--text); font-size:15px; font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
+    #timer-value.is-warning { color:var(--warn); }
+    #timer-value.is-urgent,#timer-value.is-expired { padding-left:7px; border-left:3px solid var(--warn); color:var(--warn); }
     .mock-task { min-width:0; max-width:100%; margin:14px 0; padding:18px; border:1px solid var(--line); border-radius:9px; background:var(--panel); box-shadow:var(--shadow); scroll-margin-top:100px; }
     .task-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; }
     .task-head h3 { margin-bottom:4px; }
@@ -40,6 +46,7 @@
     .pill { display:inline-flex; align-items:center; min-height:26px; padding:2px 9px; border:1px solid var(--accent); border-radius:999px; background:var(--accent-soft); color:var(--accent-strong); font-size:12px; font-weight:700; }
     .prompt-block,.acceptance { min-width:0; max-width:100%; margin:12px 0; padding:12px 14px; border-radius:7px; background:var(--bg); border:1px solid var(--line); }
     .acceptance { border-left:3px solid var(--accent); }
+    .blind-mode [data-guided-only],.blind-mode .acceptance { display:none!important; }
     .prompt-block p:last-child,.acceptance p:last-child { margin-bottom:0; }
     .task-label { display:block; margin:14px 0 6px; font-weight:700; }
     .task-answer,.evaluator-note { width:100%; min-height:190px; resize:vertical; padding:12px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--text); font:14px/1.5 Consolas,Menlo,monospace; }
@@ -53,6 +60,7 @@
     .metric-table { width:100%; min-width:620px; }
     .metric-table th,.metric-table td { padding:9px 10px; }
     .metric-table code { white-space:nowrap; }
+    table caption { padding:10px 12px; color:var(--text); font-weight:700; text-align:left; }
     .metric-scale { display:grid; gap:8px; padding:13px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
     .metric-row { display:grid; grid-template-columns:150px minmax(0,1fr) 64px; gap:8px; align-items:center; }
     .metric-row > span { color:var(--muted); font-size:12px; font-weight:700; }
@@ -90,15 +98,16 @@
     .rubric-list { list-style:none; padding-left:0; }
     .rubric-list li { margin:7px 0; }
     .rubric-list label { display:flex; gap:8px; align-items:flex-start; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); cursor:pointer; }
-    .rubric-list input { margin-top:4px; accent-color:var(--accent); }
-    .rubric-list label > strong { margin-left:auto; white-space:nowrap; }
+    .rubric-list select { min-width:150px; margin-left:auto; padding:5px 7px; border:1px solid var(--line); border-radius:5px; background:var(--panel); color:var(--text); font:inherit; }
+    .rubric-list label > strong { white-space:nowrap; }
+    .rubric-anchor { margin:5px 0 10px; color:var(--muted); font-size:13px; }
     .critical-criterion { padding:1px 6px; border-radius:999px; background:var(--warn-soft); color:var(--warn); font-size:11px; font-weight:700; white-space:nowrap; }
     .task-score { margin:10px 0; font-weight:700; }
     .critical-cap { padding:9px 11px; border-left:3px solid var(--warn); background:var(--warn-soft); color:var(--warn); font-size:13px; }
     .score-number { font-size:32px; line-height:1; color:var(--accent-strong); }
     @media (max-width:780px) {
-      .assessment-bar { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .assessment-bar button { grid-column:1 / -1; }
+      .assessment-bar { position:static; grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .assessment-bar button { min-width:0; }
       .metric-row { grid-template-columns:100px minmax(0,1fr) 60px; }
       .compare-bars { grid-template-columns:75px 1fr 1fr; }
       .stream-diagram { overflow-x:auto; }
@@ -108,31 +117,37 @@
       .mock-task { padding:14px; }
       .task-answer { min-height:230px; }
       .compare-bars { grid-template-columns:62px 1fr 1fr; }
+      .rubric-list label { flex-wrap:wrap; }
+      .rubric-list select { width:100%; margin-left:0; }
     }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topbar">
     <div>
       <p class="eyebrow">GPU kernel optimization study hub</p>
       <h1>CUDA Mock Assessment</h1>
     </div>
-    <nav aria-label="Site navigation">
+    <nav class="site-nav" aria-label="Site navigation">
       <a href="index.html">Hub</a>
       <a href="gpu-kernel-skills.html">Skills &amp; MCQ</a>
       <a href="coding-practice.html">Coding</a>
-      <a href="coding-practice.html#reasoning">Reasoning Atlas</a>
-      <a href="#briefing">Briefing</a>
     </nav>
   </header>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
+    <nav class="page-nav" aria-label="On this page">
+      <span class="page-nav-label">On this page</span>
+      <a href="#briefing">Briefing</a>
+      <a href="#sources">Sources</a>
+    </nav>
     <section class="section intro">
       <p class="status warning">Unofficial original practice</p>
       <h2>Practice the work, not leaked questions</h2>
       <div class="notice">
         <strong>Practice simulation based on public CUDA/GPU engineering topics.</strong>
-        It is not an official, copied, or verified Mercor assessment format. The 90-minute mode is a training target, not a claimed Mercor time limit or scoring cutoff.
+        It is not an official, copied, or verified Mercor assessment format. Untimed practice is the default; the optional 90-minute mode is a pressure-training target, not a claimed Mercor time limit or scoring cutoff.
       </div>
       <p>
         The tasks exercise the public role signals: review unfamiliar GPU kernels, reason from profiler evidence,
@@ -140,7 +155,7 @@
         Use this trainer before the real assessment. During an official assessment, follow its current rules; do not use AI or outside help unless explicitly permitted.
       </p>
 
-      <figure class="study-figure" aria-labelledby="assessment-flow-caption">
+      <figure class="study-figure" aria-labelledby="assessment-flow-caption" data-guided-only>
         <figcaption id="assessment-flow-caption">Assessment reasoning loop</figcaption>
         <p class="sr-only">A four-step flow from reading the contract, through correctness and evidence, to a justified decision.</p>
         <div class="flow-row">
@@ -159,7 +174,7 @@
       <h2>Candidate briefing</h2>
       <div class="brief-grid">
         <article class="brief-card"><span class="status good">Scope</span><h3>Six production-style tasks</h3><p>Profiler triage, kernel debugging, implementation, fusion, streams, and measurement rigor.</p></article>
-        <article class="brief-card"><span class="status good">Score</span><h3>100 trainer points</h3><p>Point-by-point self-evaluation appears only after final submission. Critical CUDA failures cap affected tasks.</p></article>
+        <article class="brief-card"><span class="status good">Score</span><h3>100 trainer points</h3><p>After submission, grade each criterion as none, partial, or full. Critical CUDA failures cap affected tasks.</p></article>
         <article class="brief-card"><span class="status warning">Attempt</span><h3>Submit once, then retake</h3><p>Answers autosave locally. Submission freezes the current attempt; an explicit retake starts over.</p></article>
         <article class="brief-card"><span class="status good">Tools</span><h3>Honor-system simulation</h3><p>For pressure practice, close notes and AI tools. This static page cannot securely hide its embedded evaluator data.</p></article>
       </div>
@@ -169,58 +184,75 @@
         <fieldset class="mode-picker">
           <legend>Timing</legend>
           <label class="mode-option">
-            <input type="radio" name="practice-mode" value="timed" checked>
-            <span><strong>90-minute pressure practice</strong><span>Uses a reload-safe wall-clock deadline and submits automatically when it expires.</span></span>
+            <input type="radio" name="practice-mode" value="untimed" checked>
+            <span><strong>Untimed realistic form</strong><span>Matches Mercor's public guidance that most assessments do not have a strict time limit.</span></span>
           </label>
           <label class="mode-option">
-            <input type="radio" name="practice-mode" value="untimed">
-            <span><strong>Untimed realistic form</strong><span>Preserves the one-submission flow without inventing an official time constraint.</span></span>
+            <input type="radio" name="practice-mode" value="timed">
+            <span><strong>90-minute pressure practice</strong><span>Uses a reload-safe wall-clock deadline and submits automatically when it expires.</span></span>
+          </label>
+        </fieldset>
+        <fieldset class="mode-picker">
+          <legend>Prompt support</legend>
+          <label class="mode-option">
+            <input type="radio" name="prompt-mode" value="guided" checked>
+            <span><strong>Guided training</strong><span>Shows interpretation constraints, acceptance checklists, and answer-construction prompts.</span></span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="prompt-mode" value="blind">
+            <span><strong>Blind assessment</strong><span>Hides explicit interpretation and acceptance scaffolding while preserving the raw contracts and evidence.</span></span>
           </label>
         </fieldset>
         <p><strong>Before starting:</strong> use a modern browser; write compilable CUDA where requested; state assumptions; prioritize safety and correctness before speed.</p>
         <button id="start-attempt" class="action" type="button">Start attempt</button>
       </div>
       <p id="storage-warning" class="storage-warning" role="alert" hidden>Browser storage is unavailable. This attempt will work in memory, but reloading can lose it.</p>
+      <p class="privacy-note"><strong>Privacy and retention:</strong> responses stay in this browser's local storage and are not uploaded by this static course. They remain until you start a retake, clear site data, or overwrite the saved attempt. JSON exports are downloaded to your device and may contain everything you wrote.</p>
 
-      <div class="table-wrap" aria-label="Mock assessment task blueprint">
+      <div class="table-wrap" role="region" aria-labelledby="blueprint-caption" tabindex="0">
         <table>
-          <thead><tr><th>Task</th><th>Suggested time</th><th>Points</th><th>Deliverable</th></tr></thead>
+          <caption id="blueprint-caption">Mock assessment task blueprint</caption>
+          <thead><tr><th scope="col">Task</th><th scope="col">Suggested time</th><th scope="col">Points</th><th scope="col">Deliverable</th></tr></thead>
           <tbody>
-            <tr><td>1. Profiler triage</td><td>10 min</td><td>12</td><td>Diagnosis, first change, validation metrics, falsification experiment</td></tr>
-            <tr><td>2. Debug a reduction</td><td>15 min</td><td>18</td><td>Corrected kernel/launch contract and explanation</td></tr>
-            <tr><td>3. Ragged stable softmax</td><td>30 min</td><td>32</td><td>CUDA kernel plus launch and test reasoning</td></tr>
-            <tr><td>4. Fusion regression</td><td>12 min</td><td>14</td><td>Evidence-based regression analysis and next experiment</td></tr>
-            <tr><td>5. Streams and timing</td><td>13 min</td><td>14</td><td>Correct asynchronous schedule and timing method</td></tr>
-            <tr><td>6. Speedup defense</td><td>10 min</td><td>10</td><td>At most 200 words defining a defensible protocol</td></tr>
+            <tr><th scope="row">1. Profiler triage</th><td>10 min</td><td>12</td><td>Diagnosis, first change, validation metrics, falsification experiment</td></tr>
+            <tr><th scope="row">2. Debug a reduction</th><td>15 min</td><td>18</td><td>Corrected kernel/launch contract and explanation</td></tr>
+            <tr><th scope="row">3. Ragged stable softmax</th><td>30 min</td><td>32</td><td>CUDA kernel plus launch and test reasoning</td></tr>
+            <tr><th scope="row">4. Fusion regression</th><td>12 min</td><td>14</td><td>Evidence-based regression analysis and next experiment</td></tr>
+            <tr><th scope="row">5. Streams and timing</th><td>13 min</td><td>14</td><td>Correct asynchronous schedule and timing method</td></tr>
+            <tr><th scope="row">6. Speedup defense</th><td>10 min</td><td>10</td><td>At most 200 words defining a defensible protocol</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
     <section id="assessment-shell" class="section" hidden>
-      <div class="assessment-bar" aria-label="Attempt status">
-        <div class="status-cell"><span>Time</span><time id="timer-value">Not started</time></div>
-        <div class="status-cell"><span>Answered</span><strong id="progress-value">0 / 6</strong></div>
-        <div class="status-cell"><span>For review</span><strong id="review-value">0</strong></div>
+      <div class="assessment-bar" role="region" aria-label="Attempt status and actions">
+        <div class="status-cell"><span>Time</span><time id="timer-value" aria-describedby="timer-announcement">Not started</time><span id="timer-announcement" class="sr-only" role="status" aria-live="polite"></span></div>
+        <div class="status-cell"><span>Answered</span><strong id="progress-value" aria-live="polite">0 / 6</strong></div>
+        <div class="status-cell"><span>For review</span><strong id="review-value" aria-live="polite">0</strong></div>
+        <div class="status-cell"><span>Prompt</span><strong id="practice-style-value">Guided</strong></div>
         <div class="status-cell"><span>Autosave</span><strong id="save-value" role="status" aria-live="polite">Ready</strong></div>
-        <button id="review-submit" class="action" type="button">Review submission</button>
+        <button id="export-draft" class="action secondary" type="button">Export draft</button>
+        <button id="review-submit" class="action" type="button" aria-controls="submit-panel" aria-expanded="false">Review submission</button>
       </div>
 
-      <div id="candidate-view">
+      <div id="candidate-view" role="region" aria-labelledby="candidate-heading">
+        <h2 id="candidate-heading" class="sr-only">Candidate response form</h2>
         <form id="candidate-form" novalidate>
           <article class="mock-task" id="task-1" data-task-id="t1" data-points="12" data-minutes="10">
             <div class="task-head"><div><p class="eyebrow">Task 1 · Profiler judgment</p><h3>Triage inefficient memory access</h3></div><div class="task-meta"><span class="pill">10 min</span><span class="pill">12 points</span></div></div>
             <div class="prompt-block">
               <p>A single FP32 gather kernel takes 2.40 ms on a fixed large input. Nsight Compute reports:</p>
-              <div class="table-wrap">
+              <div class="table-wrap" role="region" aria-labelledby="task1-metrics-caption" tabindex="0">
                 <table class="metric-table">
-                  <thead><tr><th>Signal</th><th>Observed</th><th>Interpretation constraint</th></tr></thead>
+                  <caption id="task1-metrics-caption">Task 1 profiler evidence</caption>
+                  <thead><tr><th scope="col">Signal</th><th scope="col">Observed</th><th scope="col" data-guided-only>Interpretation constraint</th></tr></thead>
                   <tbody>
-                    <tr><td>DRAM throughput</td><td>38% of peak</td><td>Not near the device bandwidth ceiling</td></tr>
-                    <tr><td>L2 hit rate</td><td>81%</td><td>A high hit rate alone does not mean accesses are efficient</td></tr>
-                    <tr><td>L1/TEX sectors / request</td><td>15.2</td><td>Ideal is 4 for 32 active lanes loading one aligned FP32 value each</td></tr>
-                    <tr><td>Long scoreboard stalls</td><td>54% of issue stalls</td><td>Consistent with waiting on data, but not proof of root cause</td></tr>
-                    <tr><td>Achieved occupancy</td><td>61%</td><td>Reasonable; raising it is not automatically useful</td></tr>
+                    <tr><th scope="row">DRAM throughput</th><td>38% of peak</td><td data-guided-only>Not near the device bandwidth ceiling</td></tr>
+                    <tr><th scope="row">L2 hit rate</th><td>81%</td><td data-guided-only>A high hit rate alone does not mean accesses are efficient</td></tr>
+                    <tr><th scope="row">L1/TEX sectors / request</th><td>15.2</td><td data-guided-only>Ideal is 4 for 32 active lanes loading one aligned FP32 value each</td></tr>
+                    <tr><th scope="row">Long scoreboard stalls</th><td>54% of issue stalls</td><td data-guided-only>Consistent with waiting on data, but not proof of root cause</td></tr>
+                    <tr><th scope="row">Achieved occupancy</th><td>61%</td><td data-guided-only>Reasonable; raising it is not automatically useful</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -238,7 +270,7 @@
             </figure>
             <div class="acceptance"><p><strong>Deliverable:</strong> classify the leading bottleneck hypothesis; identify the first source/index-layout change you would test; name the before/after metrics and correctness checks; give one experiment that could falsify your hypothesis; explain why L2 hit rate and occupancy alone do not justify the change.</p></div>
             <label class="task-label" for="answer-t1">Candidate response</label>
-            <textarea class="task-answer" id="answer-t1" data-answer="t1" spellcheck="true" placeholder="State the evidence, hypothesis, controlled change, validation, and falsification condition."></textarea>
+            <textarea class="task-answer" id="answer-t1" data-answer="t1" maxlength="12000" spellcheck="true" data-guided-placeholder="State the evidence, hypothesis, controlled change, validation, and falsification condition." data-blind-placeholder="Write your response."></textarea>
             <div class="review-row"><label><input type="checkbox" data-review="t1"> Mark task 1 for review</label><a class="remediation-link" href="gpu-kernel-skills.html#prof">Use after submission: profiler decision guide</a></div>
           </article>
 
@@ -262,7 +294,7 @@
             </div>
             <div class="acceptance"><p><strong>Deliverable:</strong> provide a safe correction and launch/host contract. Cover partial blocks, arbitrary positive <code>n</code>, cross-block combination, <code>n = 0</code>, output initialization/ownership, and the synchronization rule violated by the original. You may use an atomic final combine or a second reduction pass—state the numerical and performance tradeoff.</p></div>
             <label class="task-label" for="answer-t2">Corrected CUDA and explanation</label>
-            <textarea class="task-answer code-answer" id="answer-t2" data-answer="t2" spellcheck="false" placeholder="Write the corrected kernel and host/launch behavior, then explain the defects."></textarea>
+            <textarea class="task-answer code-answer" id="answer-t2" data-answer="t2" maxlength="30000" spellcheck="false" data-guided-placeholder="Write the corrected kernel and host/launch behavior, then explain the defects." data-blind-placeholder="Write your corrected CUDA and explanation."></textarea>
             <div class="review-row"><label><input type="checkbox" data-review="t2"> Mark task 2 for review</label><span><a class="remediation-link" href="coding-practice.html#q3">Reduction pattern</a> · <a class="remediation-link" href="coding-practice.html#q11">debugging drill</a></span></div>
           </article>
 
@@ -276,7 +308,7 @@
             </div>
             <div class="acceptance"><p><strong>Acceptance criteria:</strong> safe for lengths <code>{0,1,31,32,255,256,257,4096}</code>; handles arbitrary tails without divergent barriers; subtracts a block-wide maximum; uses valid cross-warp/block reduction; writes every padded element; emits finite nonnegative results; matches a double-precision CPU reference with each nonempty row sum within <code>2e-5</code>. Include launch and error-checking notes.</p></div>
             <label class="task-label" for="answer-t3">CUDA implementation and brief test rationale</label>
-            <textarea class="task-answer code-answer" id="answer-t3" data-answer="t3" spellcheck="false" placeholder="Implement the kernel, helper reduction(s), launch, and concise validation notes."></textarea>
+            <textarea class="task-answer code-answer" id="answer-t3" data-answer="t3" maxlength="30000" spellcheck="false" data-guided-placeholder="Implement the kernel, helper reduction(s), launch, and concise validation notes." data-blind-placeholder="Write your CUDA implementation and test rationale."></textarea>
             <div class="review-row"><label><input type="checkbox" data-review="t3"> Mark task 3 for review</label><a class="remediation-link" href="coding-practice.html#q9">Use after submission: softmax pattern</a></div>
           </article>
 
@@ -284,7 +316,7 @@
             <div class="task-head"><div><p class="eyebrow">Task 4 · Optimization tradeoff</p><h3>Explain a fusion regression</h3></div><div class="task-meta"><span class="pill">12 min</span><span class="pill">14 points</span></div></div>
             <div class="prompt-block">
               <p>Two individually optimized kernels were fused. Correctness is unchanged on the tested shapes, but the representative steady-state result regressed:</p>
-              <div class="table-wrap"><table class="metric-table"><thead><tr><th>Signal</th><th>Before fusion</th><th>After fusion</th></tr></thead><tbody><tr><td>End-to-end GPU time</td><td>1.35 ms</td><td>1.88 ms</td></tr><tr><td>Registers / thread</td><td>52</td><td>148</td></tr><tr><td>Theoretical occupancy</td><td>62.5%</td><td>18.75%</td></tr><tr><td>Local memory traffic</td><td>0 B</td><td>96 B / thread</td></tr><tr><td>Removed intermediate traffic</td><td>0</td><td>640 MB</td></tr></tbody></table></div>
+              <div class="table-wrap" role="region" aria-labelledby="task4-metrics-caption" tabindex="0"><table class="metric-table"><caption id="task4-metrics-caption">Task 4 fusion measurements</caption><thead><tr><th scope="col">Signal</th><th scope="col">Before fusion</th><th scope="col">After fusion</th></tr></thead><tbody><tr><th scope="row">End-to-end GPU time</th><td>1.35 ms</td><td>1.88 ms</td></tr><tr><th scope="row">Registers / thread</th><td>52</td><td>148</td></tr><tr><th scope="row">Theoretical occupancy</th><td>62.5%</td><td>18.75%</td></tr><tr><th scope="row">Local memory traffic</th><td>0 B</td><td>96 B / thread</td></tr><tr><th scope="row">Removed intermediate traffic</th><td>0</td><td>640 MB</td></tr></tbody></table></div>
             </div>
             <figure class="study-figure" aria-labelledby="fusion-bars-caption">
               <figcaption id="fusion-bars-caption">Fusion tradeoff — normalized before and after</figcaption>
@@ -299,7 +331,7 @@
             </figure>
             <div class="acceptance"><p><strong>Deliverable:</strong> explain the likely causal chain without claiming that occupancy alone caused the regression. Propose the next controlled experiment, the source-level evidence and counters you would inspect, and at least two possible remedies. State when partial fusion or keeping both kernels is the correct engineering decision.</p></div>
             <label class="task-label" for="answer-t4">Regression analysis</label>
-            <textarea class="task-answer" id="answer-t4" data-answer="t4" spellcheck="true" placeholder="Connect the evidence, qualify uncertainty, and define the next experiment."></textarea>
+            <textarea class="task-answer" id="answer-t4" data-answer="t4" maxlength="12000" spellcheck="true" data-guided-placeholder="Connect the evidence, qualify uncertainty, and define the next experiment." data-blind-placeholder="Write your regression analysis."></textarea>
             <div class="review-row"><label><input type="checkbox" data-review="t4"> Mark task 4 for review</label><a class="remediation-link" href="gpu-kernel-skills.html#opt">Use after submission: optimization playbook</a></div>
           </article>
 
@@ -319,7 +351,7 @@
             </figure>
             <div class="acceptance"><p><strong>Deliverable:</strong> sketch corrected host pseudocode. Address pinned memory, buffer ownership or explicit cross-stream events, host buffer lifetime, completion before CPU consumption, event placement that actually joins all non-blocking streams, warm-up, and error checking. The repair must remain correct after pageable buffers are replaced with pinned storage; do not depend on implementation-specific staging or blocking for ordering. Explain what can overlap and what must remain ordered.</p></div>
             <label class="task-label" for="answer-t5">Corrected schedule and explanation</label>
-            <textarea class="task-answer code-answer" id="answer-t5" data-answer="t5" spellcheck="false" placeholder="Show buffer/stream ownership, events or joins, valid timing, and CPU consumption."></textarea>
+            <textarea class="task-answer code-answer" id="answer-t5" data-answer="t5" maxlength="30000" spellcheck="false" data-guided-placeholder="Show buffer/stream ownership, events or joins, valid timing, and CPU consumption." data-blind-placeholder="Write your corrected schedule and explanation."></textarea>
             <div class="review-row"><label><input type="checkbox" data-review="t5"> Mark task 5 for review</label><a class="remediation-link" href="coding-practice.html#q12">Use after submission: stream pipeline</a></div>
           </article>
 
@@ -328,14 +360,14 @@
             <div class="prompt-block"><p>A teammate reports “4.1× faster.” The baseline is a debug build; the candidate is optimized with <code>-O3</code>. The baseline ran once after cold allocation, the candidate ran once after three warm-ups. Inputs differ but have the same element count. There is no CPU reference, synchronization is implicit, clocks/architecture are unreported, and only the fastest timing was kept.</p></div>
             <div class="acceptance"><p><strong>Deliverable (maximum 200 words):</strong> decide whether the claim is currently defensible. Define a minimal correctness oracle and fair benchmark protocol, including equivalent builds/work, representative shapes and edge cases, warm-up/cache policy, correct GPU timing, repeated samples and reported statistic, environment disclosure, and profiler evidence that would explain—not merely decorate—the result.</p></div>
             <label class="task-label" for="answer-t6">Decision memo</label>
-            <textarea class="task-answer" id="answer-t6" data-answer="t6" spellcheck="true" placeholder="Write a concise decision memo (200 words maximum)."></textarea>
+            <textarea class="task-answer" id="answer-t6" data-answer="t6" maxlength="2000" spellcheck="true" data-guided-placeholder="Write a concise decision memo (200 words maximum)." data-blind-placeholder="Write your decision memo (200 words maximum)."></textarea>
             <div class="review-row"><label><input type="checkbox" data-review="t6"> Mark task 6 for review</label><span><strong id="word-count-t6">0 / 200 words</strong> · <a class="remediation-link" href="gpu-kernel-skills.html#prof">Use after submission: measurement guidance</a></span></div>
           </article>
         </form>
 
-        <div class="actions"><button id="review-submit-bottom" class="action" type="button">Review submission</button></div>
-        <div id="submit-panel" class="inline-panel" role="dialog" aria-labelledby="submit-heading" hidden>
-          <h3 id="submit-heading">Submit this attempt?</h3>
+        <div class="actions"><button id="review-submit-bottom" class="action" type="button" aria-controls="submit-panel" aria-expanded="false">Review submission</button></div>
+        <div id="submit-panel" class="inline-panel" role="region" aria-labelledby="submit-heading" hidden>
+          <h3 id="submit-heading" tabindex="-1">Submit this attempt?</h3>
           <p id="submit-summary">Review the summary before locking your answers.</p>
           <p>Submission freezes every candidate field and unlocks the self-evaluation rubric. The current attempt cannot be edited afterward.</p>
           <div class="button-row"><button id="submit-final" class="action danger" type="button">Submit final</button><button id="cancel-submit" class="action secondary" type="button">Keep working</button></div>
@@ -347,22 +379,23 @@
         <h2 id="evaluator-heading">Evaluator mode</h2>
         <p id="attempt-summary" class="section-note">Score the evidence actually present in the response. Do not award points for an unstated intention.</p>
         <div class="notice"><strong>Trainer rubric only.</strong> These weights, safety caps, and readiness bands are practice aids—not Mercor criteria or pass thresholds.</div>
-        <div class="score-grid" aria-live="polite">
-          <article class="score-card"><span class="status good">Current score</span><p><strong id="score-value" class="score-number">0 / 100</strong></p></article>
+        <div class="score-grid" role="region" aria-labelledby="score-summary-heading">
+          <h3 id="score-summary-heading" class="sr-only">Self-evaluation score summary</h3>
+          <article class="score-card"><span class="status good">Current score</span><p><strong id="score-value" class="score-number" role="status" aria-live="polite" aria-atomic="true">0 / 100</strong></p></article>
           <article class="score-card"><span class="status good">Readiness signal</span><h3 id="score-band">Not yet scored</h3><p>A useful training target is 80+ with no active safety cap; it is not an official cutoff.</p></article>
-          <article class="score-card"><span class="status warning">Critical caps</span><h3 id="cap-summary">None selected</h3><p>Safety failures limit affected task credit even when the prose is polished.</p></article>
+          <article class="score-card"><span class="status warning">Critical caps</span><h3 id="cap-summary">Unresolved until graded</h3><p>Unscored, partial, or incorrect safety evidence limits affected task credit even when the prose is polished.</p></article>
         </div>
-        <div id="evaluator-tasks"></div>
-        <div class="button-row"><button id="export-attempt" class="action secondary" type="button">Export attempt JSON</button><button id="retake-attempt" class="action" type="button">Start a fresh retake</button></div>
-        <div id="reset-panel" class="inline-panel" role="dialog" aria-labelledby="reset-heading" hidden>
-          <h3 id="reset-heading">Erase this local attempt?</h3>
+        <div id="evaluator-tasks" role="region" aria-label="Task-by-task self-evaluation"></div>
+        <div class="button-row"><button id="export-attempt" class="action secondary" type="button">Export attempt JSON</button><button id="retake-attempt" class="action" type="button" aria-controls="reset-panel" aria-expanded="false">Start a fresh retake</button></div>
+        <div id="reset-panel" class="inline-panel" role="region" aria-labelledby="reset-heading" hidden>
+          <h3 id="reset-heading" tabindex="-1">Erase this local attempt?</h3>
           <p>Export first if you want to keep the responses or scoring notes. Retaking clears answers, flags, rubric selections, and timestamps.</p>
           <div class="button-row"><button id="confirm-reset" class="action danger" type="button">Erase and retake</button><button id="cancel-reset" class="action secondary" type="button">Cancel</button></div>
         </div>
       </section>
     </section>
 
-    <section class="section">
+    <section id="sources" class="section">
       <h2>Why these tasks are here</h2>
       <p class="section-note">The simulation was derived from public role and candidate guidance, then grounded in NVIDIA’s current technical documentation. No private assessment material was used.</p>
       <div class="link-list">
@@ -376,8 +409,7 @@
     </section>
   </main>
 
-  <footer><p>Unofficial CUDA assessment trainer. Original questions for private practice; last updated 2026-07-13.</p></footer>
-  <script src="./theme-toggle.js"></script>
+  <footer><p>Unofficial CUDA assessment trainer. Original questions for private practice; last updated 2026-07-25.</p></footer>
   <script src="./mock-assessment.js"></script>
 </body>
 </html>

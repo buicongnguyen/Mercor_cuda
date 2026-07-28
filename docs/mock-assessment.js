@@ -2,10 +2,24 @@
   "use strict";
 
   const STORAGE_KEY = "mercor.cuda.mock.v1";
-  const STATE_VERSION = 1;
+  const STATE_VERSION = 4;
+  const LEGACY_STATE_VERSIONS = new Set([1, 2, 3]);
   const DURATION_MINUTES = 90;
   const DURATION_MS = DURATION_MINUTES * 60 * 1000;
   const AUTOSAVE_DELAY_MS = 250;
+  const MAX_EVALUATOR_NOTE_LENGTH = 4000;
+  const MAX_ATTEMPT_ID_LENGTH = 128;
+  const MAX_DATE_TIMESTAMP = 8.64e15;
+  const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+  const ANSWER_LIMITS = Object.freeze({
+    t1: 12000,
+    t2: 30000,
+    t3: 30000,
+    t4: 12000,
+    t5: 30000,
+    t6: 2000
+  });
+  const RUBRIC_LEVELS = new Set(["unscored", "none", "partial", "full"]);
 
   const TASKS = [
     {
@@ -116,6 +130,10 @@
   let storageAvailable = false;
   let autosaveTimer = null;
   let countdownTimer = null;
+  let submitOpener = null;
+  let resetOpener = null;
+  let lastTimerThreshold = null;
+  let storageInvalidatedByOtherTab = false;
   const taskScoreElements = new Map();
 
   function init() {
@@ -143,10 +161,13 @@
       "assessment-shell",
       "candidate-form",
       "timer-value",
+      "timer-announcement",
       "progress-value",
       "review-value",
+      "practice-style-value",
       "save-value",
       "storage-warning",
+      "export-draft",
       "review-submit",
       "submit-panel",
       "submit-summary",
@@ -176,13 +197,35 @@
     });
 
     result.modeInputs = Array.from(document.querySelectorAll('input[name="practice-mode"]'));
+    result.promptModeInputs = Array.from(document.querySelectorAll('input[name="prompt-mode"]'));
     result.tasks = Array.from(document.querySelectorAll(".mock-task[data-task-id]"));
     result.reviewSubmitBottom = document.getElementById("review-submit-bottom");
+    const expectedTaskIds = TASKS.map((task) => task.id);
+    const actualTaskIds = result.tasks.map((task) => task.dataset.taskId);
+    const answerIds = Array.from(document.querySelectorAll("[data-answer]"), (control) => control.dataset.answer);
+    const reviewIds = result.tasks.flatMap((task) =>
+      Array.from(task.querySelectorAll("[data-review]"), () => task.dataset.taskId)
+    );
+    const exactTaskHooks =
+      JSON.stringify(actualTaskIds) === JSON.stringify(expectedTaskIds) &&
+      JSON.stringify(answerIds) === JSON.stringify(expectedTaskIds) &&
+      JSON.stringify(reviewIds) === JSON.stringify(expectedTaskIds);
 
-    if (missing.length || !result.modeInputs.length || result.tasks.length !== TASKS.length) {
+    if (
+      missing.length ||
+      !result.modeInputs.length ||
+      !result.promptModeInputs.length ||
+      result.tasks.length !== TASKS.length ||
+      !exactTaskHooks
+    ) {
       console.error(
         "Mock assessment could not start. Missing or unexpected page hooks:",
-        missing.concat(result.modeInputs.length ? [] : ['input[name="practice-mode"]'], result.tasks.length === TASKS.length ? [] : ["six .mock-task elements"])
+        missing.concat(
+          result.modeInputs.length ? [] : ['input[name="practice-mode"]'],
+          result.promptModeInputs.length ? [] : ['input[name="prompt-mode"]'],
+          result.tasks.length === TASKS.length ? [] : ["six .mock-task elements"],
+          exactTaskHooks ? [] : ["ordered, unique t1–t6 task/answer/review hooks"]
+        )
       );
       return null;
     }
@@ -195,8 +238,18 @@
   }
 
   function assertRubricTotals() {
+    const taskIds = new Set();
+    const criterionIds = new Set();
     TASKS.forEach((task) => {
+      if (taskIds.has(task.id)) throw new Error(`Duplicate task ID: ${task.id}.`);
+      taskIds.add(task.id);
       const total = task.criteria.reduce((sum, criterion) => sum + criterion.points, 0);
+      task.criteria.forEach((criterion) => {
+        if (criterionIds.has(criterion.id)) {
+          throw new Error(`Duplicate rubric criterion ID: ${criterion.id}.`);
+        }
+        criterionIds.add(criterion.id);
+      });
       if (total !== task.points) {
         throw new Error(`${task.id} rubric totals ${total}, expected ${task.points}.`);
       }
@@ -211,8 +264,10 @@
     return {
       version: STATE_VERSION,
       attemptId: makeAttemptId(),
+      attemptEpoch: Date.now(),
       status: "setup",
       mode: null,
+      promptMode: null,
       durationMinutes: DURATION_MINUTES,
       startedAt: null,
       deadlineAt: null,
@@ -222,6 +277,12 @@
       review: {},
       rubric: {},
       evaluatorNotes: {},
+      fieldUpdatedAt: {
+        answers: {},
+        review: {},
+        rubric: {},
+        evaluatorNotes: {}
+      },
       updatedAt: Date.now()
     };
   }
@@ -240,7 +301,7 @@
       localStorage.removeItem(probeKey);
       return true;
     } catch (error) {
-      showStorageWarning("Local storage is unavailable. This attempt will survive only while this page stays open; export it before leaving.");
+      showStorageWarning("Local storage is unavailable. This attempt will survive only while this page stays open; use Export draft before leaving.");
       return false;
     }
   }
@@ -259,7 +320,11 @@
   }
 
   function sanitizeState(saved) {
-    if (!saved || saved.version !== STATE_VERSION || typeof saved !== "object") {
+    if (
+      !saved ||
+      typeof saved !== "object" ||
+      !(saved.version === STATE_VERSION || LEGACY_STATE_VERSIONS.has(saved.version))
+    ) {
       throw new Error("Unsupported saved-state version.");
     }
 
@@ -268,42 +333,112 @@
     const validCriterionIds = new Set(TASKS.flatMap((task) => task.criteria.map((criterion) => criterion.id)));
     const status = ["setup", "active", "submitted"].includes(saved.status) ? saved.status : "setup";
     const mode = ["timed", "untimed"].includes(saved.mode) ? saved.mode : null;
+    const promptMode = ["guided", "blind"].includes(saved.promptMode) ? saved.promptMode : "guided";
 
-    fresh.attemptId = typeof saved.attemptId === "string" && saved.attemptId ? saved.attemptId : fresh.attemptId;
+    fresh.attemptId = sanitizeText(saved.attemptId, MAX_ATTEMPT_ID_LENGTH) || fresh.attemptId;
+    fresh.attemptEpoch =
+      finiteTimestamp(saved.attemptEpoch) ||
+      finiteTimestamp(saved.startedAt) ||
+      finiteTimestamp(saved.updatedAt) ||
+      fresh.attemptEpoch;
     fresh.status = status === "setup" || mode ? status : "setup";
     fresh.mode = fresh.status === "setup" ? null : mode;
+    fresh.promptMode = fresh.status === "setup" ? null : promptMode;
     fresh.startedAt = finiteTimestamp(saved.startedAt);
-    fresh.deadlineAt = fresh.mode === "timed" ? finiteTimestamp(saved.deadlineAt) || (fresh.startedAt ? fresh.startedAt + DURATION_MS : null) : null;
+    fresh.deadlineAt = fresh.mode === "timed" && fresh.startedAt ? fresh.startedAt + DURATION_MS : null;
     fresh.submittedAt = fresh.status === "submitted" ? finiteTimestamp(saved.submittedAt) || finiteTimestamp(saved.updatedAt) || Date.now() : null;
-    fresh.submittedReason = fresh.status === "submitted" && ["manual", "expired"].includes(saved.submittedReason) ? saved.submittedReason : null;
+    fresh.submittedReason = fresh.status === "submitted"
+      ? (saved.submittedReason === "expired" ? "expired" : "manual")
+      : null;
     fresh.updatedAt = finiteTimestamp(saved.updatedAt) || Date.now();
+    const savedFieldTimes =
+      saved.fieldUpdatedAt &&
+      typeof saved.fieldUpdatedAt === "object" &&
+      !Array.isArray(saved.fieldUpdatedAt)
+        ? saved.fieldUpdatedAt
+        : {};
+    const restoredFieldTimestamp = (group, key) => {
+      const groupTimes =
+        savedFieldTimes[group] &&
+        typeof savedFieldTimes[group] === "object" &&
+        !Array.isArray(savedFieldTimes[group])
+          ? savedFieldTimes[group]
+          : {};
+      return finiteTimestamp(groupTimes[key]) || fresh.updatedAt;
+    };
 
-    if (saved.answers && typeof saved.answers === "object") {
+    if (fresh.status !== "setup" && saved.answers && typeof saved.answers === "object") {
       Object.entries(saved.answers).forEach(([key, value]) => {
-        if (typeof key === "string" && typeof value === "string") fresh.answers[key] = value;
+        if (validTaskIds.has(key) && typeof value === "string") {
+          fresh.answers[key] = sanitizeAnswer(key, value);
+          fresh.fieldUpdatedAt.answers[key] = restoredFieldTimestamp("answers", key);
+        }
       });
     }
-    if (saved.review && typeof saved.review === "object") {
+    if (fresh.status !== "setup" && saved.review && typeof saved.review === "object") {
       Object.entries(saved.review).forEach(([key, value]) => {
-        if (validTaskIds.has(key) && typeof value === "boolean") fresh.review[key] = value;
+        if (validTaskIds.has(key) && typeof value === "boolean") {
+          fresh.review[key] = value;
+          fresh.fieldUpdatedAt.review[key] = restoredFieldTimestamp("review", key);
+        }
       });
     }
-    if (saved.rubric && typeof saved.rubric === "object") {
+    if (fresh.status === "submitted" && saved.rubric && typeof saved.rubric === "object") {
       Object.entries(saved.rubric).forEach(([key, value]) => {
-        if (validCriterionIds.has(key) && typeof value === "boolean") fresh.rubric[key] = value;
+        if (!validCriterionIds.has(key)) return;
+        const migratedValue = typeof value === "boolean" ? (value ? "full" : "none") : value;
+        if (RUBRIC_LEVELS.has(migratedValue)) {
+          fresh.rubric[key] = migratedValue;
+          fresh.fieldUpdatedAt.rubric[key] = restoredFieldTimestamp("rubric", key);
+        }
       });
     }
-    if (saved.evaluatorNotes && typeof saved.evaluatorNotes === "object") {
+    if (fresh.status === "submitted" && saved.evaluatorNotes && typeof saved.evaluatorNotes === "object") {
       Object.entries(saved.evaluatorNotes).forEach(([key, value]) => {
-        if (validTaskIds.has(key) && typeof value === "string") fresh.evaluatorNotes[key] = value;
+        if (validTaskIds.has(key) && typeof value === "string") {
+          fresh.evaluatorNotes[key] = sanitizeText(value, MAX_EVALUATOR_NOTE_LENGTH);
+          fresh.fieldUpdatedAt.evaluatorNotes[key] =
+            restoredFieldTimestamp("evaluatorNotes", key);
+        }
       });
+    }
+
+    fresh.updatedAt = Math.max(
+      fresh.updatedAt,
+      ...Object.values(fresh.fieldUpdatedAt)
+        .flatMap((group) => Object.values(group))
+    );
+
+    if (
+      (fresh.status !== "setup" && !fresh.startedAt) ||
+      (fresh.startedAt && fresh.startedAt > fresh.updatedAt + MAX_FUTURE_SKEW_MS) ||
+      (fresh.submittedAt && fresh.startedAt && fresh.submittedAt < fresh.startedAt) ||
+      fresh.attemptEpoch > fresh.updatedAt + MAX_FUTURE_SKEW_MS
+    ) {
+      return createFreshState();
     }
 
     return fresh;
   }
 
+  function sanitizeText(value, maximumLength) {
+    return typeof value === "string" ? value.slice(0, maximumLength) : "";
+  }
+
+  function sanitizeAnswer(taskId, value) {
+    const maximumLength = ANSWER_LIMITS[taskId];
+    return Number.isFinite(maximumLength) ? sanitizeText(value, maximumLength) : "";
+  }
+
   function finiteTimestamp(value) {
-    return Number.isFinite(value) && value > 0 ? value : null;
+    if (!Number.isFinite(value) || value <= 0 || value > MAX_DATE_TIMESTAMP) return null;
+    if (value > Date.now() + MAX_FUTURE_SKEW_MS) return null;
+    return Number.isNaN(new Date(value).getTime()) ? null : value;
+  }
+
+  function markFieldUpdated(group, key, timestamp = Date.now()) {
+    if (!state.fieldUpdatedAt[group]) state.fieldUpdatedAt[group] = {};
+    state.fieldUpdatedAt[group][key] = timestamp;
   }
 
   function bindEvents() {
@@ -317,10 +452,13 @@
     elements.submitFinal.addEventListener("click", () => finalizeSubmission("manual", true));
     elements.evaluatorTasks.addEventListener("change", handleEvaluatorChange);
     elements.evaluatorTasks.addEventListener("input", handleEvaluatorInput);
+    elements.exportDraft.addEventListener("click", exportAttempt);
     elements.exportAttempt.addEventListener("click", exportAttempt);
     elements.retakeAttempt.addEventListener("click", openResetReview);
     elements.cancelReset.addEventListener("click", closeResetReview);
     elements.confirmReset.addEventListener("click", resetAttempt);
+    document.addEventListener("keydown", handleDisclosureKeydown);
+    window.addEventListener("storage", handleStorageChange);
 
     window.addEventListener("beforeunload", flushAutosave);
     document.addEventListener("visibilitychange", () => {
@@ -332,15 +470,19 @@
     if (state.status !== "setup") return;
 
     const selected = elements.modeInputs.find((input) => input.checked);
-    const mode = selected && selected.value === "untimed" ? "untimed" : "timed";
+    const mode = selected && selected.value === "timed" ? "timed" : "untimed";
+    const selectedPromptMode = elements.promptModeInputs.find((input) => input.checked);
+    const promptMode = selectedPromptMode && selectedPromptMode.value === "blind" ? "blind" : "guided";
     const now = Date.now();
 
     state.status = "active";
     state.mode = mode;
+    state.promptMode = promptMode;
     state.startedAt = now;
     state.deadlineAt = mode === "timed" ? now + DURATION_MS : null;
     state.submittedAt = null;
     state.submittedReason = null;
+    lastTimerThreshold = null;
     persistNow();
     renderAll();
 
@@ -352,7 +494,12 @@
     const input = event.target.closest("[data-answer]");
     if (!input || state.status !== "active") return;
 
-    state.answers[getAnswerKey(input)] = input.value;
+    const key = getAnswerKey(input);
+    if (!Object.prototype.hasOwnProperty.call(ANSWER_LIMITS, key)) return;
+    const sanitized = sanitizeAnswer(key, input.value);
+    if (sanitized !== input.value) input.value = sanitized;
+    state.answers[key] = sanitized;
+    markFieldUpdated("answers", key);
     refreshCandidateStatus();
     if (!elements.submitPanel.hidden) updateSubmitSummary();
     scheduleAutosave();
@@ -365,6 +512,7 @@
     const taskId = getTaskId(checkbox);
     if (!taskId) return;
     state.review[taskId] = checkbox.checked;
+    markFieldUpdated("review", taskId);
     refreshCandidateStatus();
     if (!elements.submitPanel.hidden) updateSubmitSummary();
     scheduleAutosave();
@@ -383,7 +531,9 @@
   function restoreCandidateControls() {
     elements.candidateForm.querySelectorAll("[data-answer]").forEach((input) => {
       const key = getAnswerKey(input);
-      input.value = typeof state.answers[key] === "string" ? state.answers[key] : "";
+      input.value = Object.prototype.hasOwnProperty.call(ANSWER_LIMITS, key)
+        ? sanitizeAnswer(key, state.answers[key])
+        : "";
     });
     elements.candidateForm.querySelectorAll("[data-review]").forEach((checkbox) => {
       checkbox.checked = Boolean(state.review[getTaskId(checkbox)]);
@@ -392,10 +542,21 @@
 
   function syncCandidateStateFromControls() {
     elements.candidateForm.querySelectorAll("[data-answer]").forEach((input) => {
-      state.answers[getAnswerKey(input)] = input.value;
+      const key = getAnswerKey(input);
+      if (!Object.prototype.hasOwnProperty.call(ANSWER_LIMITS, key)) return;
+      const sanitized = sanitizeAnswer(key, input.value);
+      if (sanitized !== input.value) input.value = sanitized;
+      if (state.answers[key] !== sanitized) {
+        state.answers[key] = sanitized;
+        markFieldUpdated("answers", key);
+      }
     });
     elements.candidateForm.querySelectorAll("[data-review]").forEach((checkbox) => {
-      state.review[getTaskId(checkbox)] = checkbox.checked;
+      const taskId = getTaskId(checkbox);
+      if (state.review[taskId] !== checkbox.checked) {
+        state.review[taskId] = checkbox.checked;
+        markFieldUpdated("review", taskId);
+      }
     });
   }
 
@@ -408,10 +569,16 @@
     elements.assessmentShell.hidden = isSetup;
     elements.candidateView.hidden = !isActive;
     elements.evaluatorView.hidden = !isSubmitted;
+    elements.exportDraft.hidden = !isActive;
     elements.submitPanel.hidden = true;
     elements.resetPanel.hidden = true;
+    setSubmitExpanded(false);
+    setResetExpanded(false);
     elements.reviewSubmit.disabled = !isActive;
     if (elements.reviewSubmitBottom) elements.reviewSubmitBottom.disabled = !isActive;
+    document.body.classList.toggle("blind-mode", !isSetup && state.promptMode === "blind");
+    elements.practiceStyleValue.textContent = state.promptMode === "blind" ? "Blind" : "Guided";
+    updateAnswerPlaceholders();
     elements.saveValue.textContent = storageAvailable ? (isSetup ? "Ready" : "Saved locally") : "Stored in this tab only";
     setCandidateLocked(!isActive);
     refreshCandidateStatus();
@@ -430,6 +597,15 @@
       elements.evaluatorTasks.replaceChildren();
       taskScoreElements.clear();
     }
+  }
+
+  function updateAnswerPlaceholders() {
+    const blind = state.status !== "setup" && state.promptMode === "blind";
+    elements.candidateForm.querySelectorAll("[data-answer]").forEach((input) => {
+      input.placeholder = blind
+        ? input.dataset.blindPlaceholder || "Write your response."
+        : input.dataset.guidedPlaceholder || "Write your response.";
+    });
   }
 
   function setCandidateLocked(locked) {
@@ -461,12 +637,16 @@
     return answered;
   }
 
-  function openSubmitReview() {
+  function openSubmitReview(event) {
     if (state.status !== "active") return;
+    submitOpener = event && event.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : document.activeElement;
     syncCandidateStateFromControls();
     updateSubmitSummary();
     elements.submitPanel.hidden = false;
-    elements.submitFinal.focus();
+    setSubmitExpanded(true);
+    document.getElementById("submit-heading").focus();
   }
 
   function updateSubmitSummary() {
@@ -480,23 +660,58 @@
 
   function closeSubmitReview() {
     elements.submitPanel.hidden = true;
-    elements.reviewSubmit.focus();
+    setSubmitExpanded(false);
+    restoreFocus(submitOpener, elements.reviewSubmit);
+    submitOpener = null;
+  }
+
+  function setSubmitExpanded(expanded) {
+    elements.reviewSubmit.setAttribute("aria-expanded", String(expanded));
+    if (elements.reviewSubmitBottom) {
+      elements.reviewSubmitBottom.setAttribute("aria-expanded", String(expanded));
+    }
   }
 
   function finalizeSubmission(reason, moveFocus) {
     if (state.status !== "active") return;
     syncCandidateStateFromControls();
     stopCountdown();
+    if (autosaveTimer !== null) {
+      window.clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+    }
     state.status = "submitted";
     state.submittedAt = Date.now();
     state.submittedReason = reason === "expired" ? "expired" : "manual";
+    submitOpener = null;
     persistNow();
+    if (state.status !== "submitted") return;
     renderAll();
 
     if (moveFocus || reason === "expired") {
       elements.evaluatorView.setAttribute("tabindex", "-1");
       elements.evaluatorView.focus();
     }
+  }
+
+  function handleDisclosureKeydown(event) {
+    if (event.key !== "Escape") return;
+    if (!elements.submitPanel.hidden) {
+      event.preventDefault();
+      closeSubmitReview();
+      return;
+    }
+    if (!elements.resetPanel.hidden) {
+      event.preventDefault();
+      closeResetReview();
+    }
+  }
+
+  function restoreFocus(preferred, fallback) {
+    const target = preferred instanceof HTMLElement && preferred.isConnected && !preferred.disabled
+      ? preferred
+      : fallback;
+    if (target instanceof HTMLElement) target.focus();
   }
 
   function isExpiredAttempt() {
@@ -524,20 +739,28 @@
   }
 
   function renderTimer() {
-    elements.timerValue.classList.remove("is-warning", "is-expired");
+    elements.timerValue.classList.remove("is-warning", "is-urgent", "is-expired");
     elements.timerValue.removeAttribute("datetime");
 
     if (state.status === "setup") {
       elements.timerValue.textContent = "Not started";
+      elements.timerAnnouncement.textContent = "";
+      lastTimerThreshold = null;
       return;
     }
     if (state.status === "submitted") {
       elements.timerValue.textContent = state.submittedReason === "expired" ? "Time elapsed" : "Submitted";
-      if (state.submittedReason === "expired") elements.timerValue.classList.add("is-expired");
+      if (state.submittedReason === "expired") {
+        elements.timerValue.classList.add("is-expired");
+        announceTimerThreshold("expired", "Time elapsed. The attempt was submitted automatically.");
+      } else {
+        elements.timerAnnouncement.textContent = "";
+      }
       return;
     }
     if (state.mode === "untimed") {
       elements.timerValue.textContent = "Untimed";
+      elements.timerAnnouncement.textContent = "";
       return;
     }
 
@@ -549,6 +772,19 @@
     elements.timerValue.textContent = [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
     elements.timerValue.setAttribute("datetime", `PT${remainingSeconds}S`);
     elements.timerValue.classList.toggle("is-warning", remainingSeconds <= 10 * 60);
+    elements.timerValue.classList.toggle("is-urgent", remainingSeconds <= 60);
+
+    if (remainingSeconds <= 60) {
+      announceTimerThreshold("one-minute", "One minute remains in pressure practice.");
+    } else if (remainingSeconds <= 10 * 60) {
+      announceTimerThreshold("ten-minutes", "Ten minutes remain in pressure practice.");
+    }
+  }
+
+  function announceTimerThreshold(threshold, message) {
+    if (lastTimerThreshold === threshold) return;
+    lastTimerThreshold = threshold;
+    elements.timerAnnouncement.textContent = message;
   }
 
   function renderAttemptSummary() {
@@ -558,19 +794,25 @@
     }
 
     const modeLabel = state.mode === "timed" ? `${DURATION_MINUTES}-minute pressure practice` : "untimed practice";
+    const promptLabel = state.promptMode === "blind" ? "blind prompts" : "guided prompts";
     const started = formatDateTime(state.startedAt);
     if (state.status === "active") {
-      elements.attemptSummary.textContent = `${modeLabel}; started ${started}. Answers are autosaved when local storage is available.`;
+      elements.attemptSummary.textContent = `${modeLabel} with ${promptLabel}; started ${started}. Answers are autosaved when local storage is available.`;
       return;
     }
 
     const reason = state.submittedReason === "expired" ? "automatically submitted when time elapsed" : "submitted by the candidate";
-    elements.attemptSummary.textContent = `${modeLabel}; started ${started}; ${reason} ${formatDateTime(state.submittedAt)}. This is an unofficial practice result.`;
+    elements.attemptSummary.textContent = `${modeLabel} with ${promptLabel}; started ${started}; ${reason} ${formatDateTime(state.submittedAt)}. This is an unofficial practice result.`;
   }
 
   function formatDateTime(timestamp) {
-    if (!Number.isFinite(timestamp)) return "at an unknown time";
-    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(timestamp));
+    const safeTimestamp = finiteTimestamp(timestamp);
+    if (safeTimestamp === null) return "at an unknown time";
+    try {
+      return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(safeTimestamp));
+    } catch {
+      return "at an unknown time";
+    }
   }
 
   function renderEvaluator() {
@@ -581,8 +823,10 @@
       const card = document.createElement("article");
       card.className = "evaluator-task";
       card.dataset.evaluatorTask = task.id;
+      card.setAttribute("aria-labelledby", `evaluator-heading-${task.id}`);
 
       const heading = document.createElement("h3");
+      heading.id = `evaluator-heading-${task.id}`;
       heading.textContent = `${task.title} (${task.points} points)`;
       card.appendChild(heading);
 
@@ -608,8 +852,13 @@
       const rubric = document.createElement("fieldset");
       rubric.className = "evaluator-rubric";
       const legend = document.createElement("legend");
-      legend.textContent = "Awarded evidence";
+      legend.textContent = "Evidence level";
       rubric.appendChild(legend);
+
+      const anchor = document.createElement("p");
+      anchor.className = "rubric-anchor";
+      anchor.textContent = "Use the anchors consistently: none = absent or materially incorrect; partial = valid direction but incomplete, weakly supported, or partly incorrect; full = the criterion is completely and correctly demonstrated.";
+      rubric.appendChild(anchor);
 
       const rubricList = document.createElement("ul");
       rubricList.className = "rubric-list";
@@ -618,22 +867,38 @@
         const item = document.createElement("li");
         const label = document.createElement("label");
         label.className = "rubric-item";
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.id = `rubric-${criterion.id}`;
-        checkbox.dataset.rubricCriterion = criterion.id;
-        checkbox.checked = state.rubric[criterion.id] === true;
+        label.setAttribute("for", `rubric-${criterion.id}`);
         const wording = document.createElement("span");
+        wording.id = `rubric-label-${criterion.id}`;
         wording.textContent = criterion.label;
         const points = document.createElement("strong");
-        points.textContent = `${criterion.points} pt${criterion.points === 1 ? "" : "s"}`;
-        label.append(checkbox, wording, points);
+        points.textContent = `${criterion.points} max`;
+        label.append(wording);
         if (criterion.critical) {
           const critical = document.createElement("em");
           critical.className = "critical-criterion";
           critical.textContent = "critical";
           label.appendChild(critical);
         }
+        label.appendChild(points);
+
+        const level = document.createElement("select");
+        level.id = `rubric-${criterion.id}`;
+        level.dataset.rubricCriterion = criterion.id;
+        level.setAttribute("aria-describedby", wording.id);
+        [
+          ["unscored", "Choose a level", 0],
+          ["none", "Not demonstrated", 0],
+          ["partial", "Partial", criterion.points / 2],
+          ["full", "Full", criterion.points]
+        ].forEach(([value, levelLabel, awarded]) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = `${levelLabel} — ${formatPoints(awarded)} pt${awarded === 1 ? "" : "s"}`;
+          level.appendChild(option);
+        });
+        level.value = normalizeRubricLevel(state.rubric[criterion.id]);
+        label.appendChild(level);
         item.appendChild(label);
         rubricList.appendChild(item);
       });
@@ -686,9 +951,12 @@
   }
 
   function handleEvaluatorChange(event) {
-    const checkbox = event.target.closest("[data-rubric-criterion]");
-    if (!checkbox || state.status !== "submitted") return;
-    state.rubric[checkbox.dataset.rubricCriterion] = checkbox.checked;
+    const level = event.target.closest("[data-rubric-criterion]");
+    if (!level || state.status !== "submitted") return;
+    const criterionId = level.dataset.rubricCriterion;
+    if (!TASKS.some((task) => task.criteria.some((criterion) => criterion.id === criterionId))) return;
+    state.rubric[criterionId] = normalizeRubricLevel(level.value);
+    markFieldUpdated("rubric", criterionId);
     updateScoreDisplay();
     scheduleAutosave();
   }
@@ -696,16 +964,34 @@
   function handleEvaluatorInput(event) {
     const note = event.target.closest("[data-evaluator-note]");
     if (!note || state.status !== "submitted") return;
-    state.evaluatorNotes[note.dataset.evaluatorNote] = note.value;
+    const taskId = note.dataset.evaluatorNote;
+    if (!Object.prototype.hasOwnProperty.call(ANSWER_LIMITS, taskId)) return;
+    const sanitized = sanitizeText(note.value, MAX_EVALUATOR_NOTE_LENGTH);
+    if (sanitized !== note.value) note.value = sanitized;
+    state.evaluatorNotes[taskId] = sanitized;
+    markFieldUpdated("evaluatorNotes", taskId);
     scheduleAutosave();
   }
 
   function calculateScore() {
     const tasks = TASKS.map((task) => {
-      const raw = task.criteria.reduce((sum, criterion) => sum + (state.rubric[criterion.id] === true ? criterion.points : 0), 0);
-      const touched = task.criteria.some((criterion) => Object.prototype.hasOwnProperty.call(state.rubric, criterion.id));
-      const missingCritical = task.criteria.filter((criterion) => criterion.critical && state.rubric[criterion.id] !== true);
-      const capApplied = touched && missingCritical.length > 0 && Number.isFinite(task.criticalCap);
+      const levels = task.criteria.map((criterion) => ({
+        criterion,
+        level: normalizeRubricLevel(state.rubric[criterion.id])
+      }));
+      const raw = task.criteria.reduce((sum, criterion) => {
+        const level = normalizeRubricLevel(state.rubric[criterion.id]);
+        if (level === "full") return sum + criterion.points;
+        if (level === "partial") return sum + criterion.points / 2;
+        return sum;
+      }, 0);
+      const gradedCount = levels.filter(({ level }) => level !== "unscored").length;
+      const touched = gradedCount > 0;
+      const complete = gradedCount === task.criteria.length;
+      const missingCritical = levels
+        .filter(({ criterion, level }) => criterion.critical && level !== "full")
+        .map(({ criterion }) => criterion);
+      const capApplied = missingCritical.length > 0 && Number.isFinite(task.criticalCap);
       const awarded = capApplied ? Math.min(raw, task.criticalCap) : raw;
       return {
         id: task.id,
@@ -714,6 +1000,8 @@
         raw,
         awarded,
         touched,
+        complete,
+        gradedCount,
         capApplied,
         cap: task.criticalCap || null,
         capReason: task.capReason || null,
@@ -725,32 +1013,42 @@
       total: tasks.reduce((sum, task) => sum + task.awarded, 0),
       maximum: 100,
       touched: tasks.some((task) => task.touched),
+      complete: tasks.every((task) => task.complete),
       tasks
     };
   }
 
   function updateScoreDisplay() {
     const score = calculateScore();
-    elements.scoreValue.textContent = `${score.total} / ${score.maximum}`;
+    elements.scoreValue.textContent = `${formatPoints(score.total)} / ${score.maximum}`;
     elements.scoreBand.textContent = getUnofficialBand(score);
     const activeCaps = score.tasks.filter((result) => result.capApplied);
     elements.capSummary.textContent = activeCaps.length === 0
-      ? "No active critical caps"
-      : `${activeCaps.length} active critical cap${activeCaps.length === 1 ? "" : "s"}`;
+      ? "No unresolved critical caps"
+      : `${activeCaps.length} unresolved critical cap${activeCaps.length === 1 ? "" : "s"}`;
 
     score.tasks.forEach((result) => {
       const taskScore = taskScoreElements.get(result.id);
       if (taskScore) {
         taskScore.classList.toggle("critical-cap", result.capApplied);
         taskScore.textContent = result.capApplied
-          ? `Awarded ${result.awarded}/${result.points}. Critical cap ${result.cap}/${result.points} is active because ${result.capReason}.`
-          : `Awarded ${result.awarded}/${result.points}.`;
+          ? `Awarded ${formatPoints(result.awarded)}/${result.points}. Critical cap ${result.cap}/${result.points} is active because ${result.capReason}.`
+          : `Awarded ${formatPoints(result.awarded)}/${result.points}.`;
       }
     });
   }
 
+  function normalizeRubricLevel(value) {
+    return RUBRIC_LEVELS.has(value) ? value : "unscored";
+  }
+
+  function formatPoints(value) {
+    return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  }
+
   function getUnofficialBand(score) {
     if (!score.touched) return "Unofficial practice band: not scored yet.";
+    if (!score.complete) return "Unofficial practice band: grading incomplete; score every criterion before interpreting the total.";
     const hasCriticalCap = score.tasks.some((task) => task.capApplied);
     if (score.total >= 90 && !hasCriticalCap) return "Unofficial practice band: assessment-ready performance.";
     if (score.total >= 75) return "Unofficial practice band: strong, with targeted gaps to close.";
@@ -782,20 +1080,36 @@
   }
 
   function persistNow() {
-    state.updatedAt = Date.now();
     if (!storageAvailable) {
       elements.saveValue.textContent = "Stored in this tab only";
       return false;
     }
 
     try {
+      const remote = readStoredState(localStorage.getItem(STORAGE_KEY));
+      if (remote) {
+        const transition = reconcileSubmissionTransition(remote);
+        if (transition) {
+          refreshAfterSubmissionTransition(transition);
+        } else if (isMergeableSameAttempt(remote)) {
+          const merge = mergeConcurrentState(remote);
+          if (merge.acceptedRemote) refreshAfterConcurrentMerge();
+        } else if (shouldAdoptRemoteState(remote)) {
+          adoptRemoteState(
+            remote,
+            "A newer or submitted version of this attempt was saved in another tab. This tab now shows that authoritative state."
+          );
+          return false;
+        }
+      }
+      state.updatedAt = Date.now();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       elements.saveValue.textContent = "Saved locally";
       return true;
     } catch (error) {
       storageAvailable = false;
       elements.saveValue.textContent = "Stored in this tab only";
-      showStorageWarning("Autosave stopped because local storage is unavailable. Export this attempt before leaving the page.");
+      showStorageWarning("Autosave stopped because local storage is unavailable. Use Export draft before leaving the page.");
       return false;
     }
   }
@@ -807,17 +1121,246 @@
     warning.textContent = message;
   }
 
+  function readStoredState(serialized) {
+    if (!serialized) return null;
+    try {
+      return sanitizeState(JSON.parse(serialized));
+    } catch {
+      return null;
+    }
+  }
+
+  function shouldAdoptRemoteState(remote) {
+    if (remote.attemptEpoch > state.attemptEpoch) return true;
+    if (remote.attemptEpoch < state.attemptEpoch) return false;
+    if (remote.attemptId !== state.attemptId) return remote.updatedAt > state.updatedAt;
+    const statusRank = { setup: 0, active: 1, submitted: 2 };
+    if (statusRank[remote.status] !== statusRank[state.status]) {
+      return statusRank[remote.status] > statusRank[state.status];
+    }
+    return remote.updatedAt > state.updatedAt;
+  }
+
+  function isMergeableSameAttempt(remote) {
+    return (
+      isSameAttempt(remote) &&
+      remote.status === state.status &&
+      (state.status === "active" || state.status === "submitted")
+    );
+  }
+
+  function isSameAttempt(remote) {
+    return (
+      remote.attemptEpoch === state.attemptEpoch &&
+      remote.attemptId === state.attemptId
+    );
+  }
+
+  function mergeConcurrentState(
+    remote,
+    groups = ["answers", "review", "rubric", "evaluatorNotes"],
+    sourceTimestampCutoff = Number.POSITIVE_INFINITY
+  ) {
+    let acceptedRemote = false;
+    let localAhead = false;
+
+    groups.forEach((group) => {
+      const localValues = state[group];
+      const remoteValues = remote[group];
+      const localTimes = state.fieldUpdatedAt[group];
+      const remoteTimes = remote.fieldUpdatedAt[group];
+      const keys = new Set([
+        ...Object.keys(localValues),
+        ...Object.keys(remoteValues)
+      ]);
+
+      keys.forEach((key) => {
+        const localTime = finiteTimestamp(localTimes[key]) || 0;
+        const remoteTime = finiteTimestamp(remoteTimes[key]) || 0;
+        if (remoteTime > sourceTimestampCutoff) return;
+        const localHasValue = Object.prototype.hasOwnProperty.call(localValues, key);
+        const remoteHasValue = Object.prototype.hasOwnProperty.call(remoteValues, key);
+        const localValue = localHasValue ? localValues[key] : undefined;
+        const remoteValue = remoteHasValue ? remoteValues[key] : undefined;
+        const valuesDiffer =
+          localHasValue !== remoteHasValue || localValue !== remoteValue;
+
+        let remoteWins = remoteTime > localTime;
+        if (remoteTime === localTime && valuesDiffer) {
+          remoteWins =
+            JSON.stringify([remoteHasValue, remoteValue]) >
+            JSON.stringify([localHasValue, localValue]);
+        }
+
+        if (remoteWins) {
+          if (remoteHasValue) localValues[key] = remoteValue;
+          else delete localValues[key];
+          localTimes[key] = remoteTime;
+          acceptedRemote = true;
+        } else if (localTime > remoteTime || valuesDiffer) {
+          localAhead = true;
+        }
+      });
+    });
+
+    state.updatedAt = Math.max(state.updatedAt, remote.updatedAt);
+    return { acceptedRemote, localAhead };
+  }
+
+  function reconcileSubmissionTransition(remote) {
+    if (
+      !isSameAttempt(remote) ||
+      remote.status === state.status ||
+      (remote.status !== "submitted" && state.status !== "submitted")
+    ) {
+      return null;
+    }
+
+    const candidateGroups = ["answers", "review"];
+    if (remote.status === "submitted") {
+      const localActiveState = state;
+      state = remote;
+      const merge = mergeConcurrentState(
+        localActiveState,
+        candidateGroups,
+        state.submittedAt || 0
+      );
+      return {
+        acceptedCandidateData: merge.acceptedRemote,
+        adoptedRemoteSubmission: true,
+        needsPersist: merge.acceptedRemote
+      };
+    }
+
+    const merge = mergeConcurrentState(
+      remote,
+      candidateGroups,
+      state.submittedAt || 0
+    );
+    return {
+      acceptedCandidateData: merge.acceptedRemote,
+      adoptedRemoteSubmission: false,
+      // The active write is now in storage; reassert the terminal state even
+      // when it contained no newer candidate fields.
+      needsPersist: true
+    };
+  }
+
+  function refreshAfterConcurrentMerge() {
+    restoreCandidateControls();
+    if (state.status === "submitted") renderEvaluator();
+    else refreshCandidateStatus();
+    elements.saveValue.textContent = "Saved locally";
+  }
+
+  function refreshAfterSubmissionTransition(transition) {
+    if (autosaveTimer !== null) {
+      window.clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+    }
+    stopCountdown();
+    restoreCandidateControls();
+    renderAll();
+    showStorageWarning(
+      transition.adoptedRemoteSubmission
+        ? "This attempt was submitted in another tab. Candidate edits timestamped before submission were merged; the terminal submission is now locked here."
+        : "Candidate edits saved by another tab before this submission were merged. This submitted attempt remains locked."
+    );
+  }
+
+  function adoptRemoteState(remote, message) {
+    if (autosaveTimer !== null) {
+      window.clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+    }
+    stopCountdown();
+    state = remote;
+    restoreCandidateControls();
+    renderAll();
+    showStorageWarning(message);
+  }
+
+  function handleStorageChange(event) {
+    if (
+      event.storageArea !== localStorage ||
+      (event.key !== STORAGE_KEY && event.key !== null)
+    ) {
+      return;
+    }
+    if (event.key === null || !event.newValue) {
+      storageInvalidatedByOtherTab = true;
+      storageAvailable = false;
+      const fresh = createFreshState();
+      fresh.attemptEpoch = Math.max(fresh.attemptEpoch, state.attemptEpoch + 1);
+      adoptRemoteState(
+        fresh,
+        "This attempt was cleared in another tab. Start a new attempt here only after the other tab finishes resetting."
+      );
+      return;
+    }
+    const remote = readStoredState(event.newValue);
+    const transition = remote ? reconcileSubmissionTransition(remote) : null;
+    if (transition) {
+      storageAvailable = true;
+      storageInvalidatedByOtherTab = false;
+      refreshAfterSubmissionTransition(transition);
+      if (transition.needsPersist) persistNow();
+      return;
+    }
+    if (remote && isMergeableSameAttempt(remote)) {
+      storageAvailable = true;
+      storageInvalidatedByOtherTab = false;
+      const merge = mergeConcurrentState(remote);
+      if (merge.acceptedRemote) {
+        refreshAfterConcurrentMerge();
+        showStorageWarning("Another tab updated this attempt. Independent answer and scoring edits were merged.");
+      }
+      if (merge.localAhead) persistNow();
+      return;
+    }
+    if (remote && (storageInvalidatedByOtherTab || shouldAdoptRemoteState(remote))) {
+      const restoresSubmittedState =
+        remote.status === "submitted" && state.status !== "submitted";
+      storageAvailable = true;
+      storageInvalidatedByOtherTab = false;
+      adoptRemoteState(
+        remote,
+        "This attempt changed in another tab. The newer or submitted state is now shown here."
+      );
+      if (restoresSubmittedState) {
+        try {
+          const storedNow = readStoredState(localStorage.getItem(STORAGE_KEY));
+          if (
+            !storedNow ||
+            storedNow.status !== "submitted" ||
+            storedNow.updatedAt < remote.updatedAt
+          ) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(remote));
+          }
+        } catch {
+          storageAvailable = false;
+        }
+      }
+    }
+  }
+
   function exportAttempt() {
-    if (state.status !== "submitted") return;
+    if (!["active", "submitted"].includes(state.status)) return;
+    if (state.status === "active") syncCandidateStateFromControls();
     flushAutosave();
-    const score = calculateScore();
+    persistNow();
+    const isSubmitted = state.status === "submitted";
+    const score = isSubmitted ? calculateScore() : null;
     const exportData = {
       schemaVersion: STATE_VERSION,
       exportedAt: new Date().toISOString(),
       disclaimer: "Unofficial Mercor-focused CUDA practice simulation. Original training material; not an official assessment or pass prediction.",
+      privacy: "This file was created locally in your browser and may contain all candidate responses and evaluator notes.",
       attempt: {
         id: state.attemptId,
+        status: state.status,
         mode: state.mode,
+        promptMode: state.promptMode,
         durationMinutes: state.mode === "timed" ? DURATION_MINUTES : null,
         startedAt: toIso(state.startedAt),
         submittedAt: toIso(state.submittedAt),
@@ -825,11 +1368,13 @@
         answers: { ...state.answers },
         markedForReview: { ...state.review }
       },
-      evaluation: {
-        rubric: { ...state.rubric },
-        notes: { ...state.evaluatorNotes },
-        score
-      }
+      evaluation: isSubmitted
+        ? {
+            rubric: { ...state.rubric },
+            notes: { ...state.evaluatorNotes },
+            score
+          }
+        : null
     };
 
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
@@ -837,7 +1382,7 @@
     const link = document.createElement("a");
     const shortId = state.attemptId.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 16) || "attempt";
     link.href = url;
-    link.download = `mercor-cuda-mock-${shortId}.json`;
+    link.download = `mercor-cuda-mock-${isSubmitted ? "submitted" : "draft"}-${shortId}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -845,17 +1390,33 @@
   }
 
   function toIso(timestamp) {
-    return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+    const safeTimestamp = finiteTimestamp(timestamp);
+    if (safeTimestamp === null) return null;
+    try {
+      return new Date(safeTimestamp).toISOString();
+    } catch {
+      return null;
+    }
   }
 
-  function openResetReview() {
+  function openResetReview(event) {
+    resetOpener = event && event.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : document.activeElement;
     elements.resetPanel.hidden = false;
-    elements.confirmReset.focus();
+    setResetExpanded(true);
+    document.getElementById("reset-heading").focus();
   }
 
   function closeResetReview() {
     elements.resetPanel.hidden = true;
-    elements.retakeAttempt.focus();
+    setResetExpanded(false);
+    restoreFocus(resetOpener, elements.retakeAttempt);
+    resetOpener = null;
+  }
+
+  function setResetExpanded(expanded) {
+    elements.retakeAttempt.setAttribute("aria-expanded", String(expanded));
   }
 
   function resetAttempt() {
@@ -864,21 +1425,27 @@
       window.clearTimeout(autosaveTimer);
       autosaveTimer = null;
     }
-    if (storageAvailable) {
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch (error) {
-        storageAvailable = false;
-        showStorageWarning("The saved attempt could not be removed from local storage, but a fresh in-page attempt has been started.");
-      }
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      storageAvailable = probeStorage();
+    } catch (error) {
+      storageAvailable = false;
+      showStorageWarning("The prior saved attempt could not be erased and may reappear after reload. This fresh attempt exists only in this tab; clear this site's browser data to remove the old record.");
     }
 
     state = createFreshState();
     elements.candidateForm.reset();
     elements.modeInputs.forEach((input) => {
-      input.checked = input.value === "timed";
+      input.checked = input.value === "untimed";
     });
+    elements.promptModeInputs.forEach((input) => {
+      input.checked = input.value === "guided";
+    });
+    submitOpener = null;
+    resetOpener = null;
+    lastTimerThreshold = null;
     restoreCandidateControls();
+    persistNow();
     renderAll();
     elements.startAttempt.focus();
   }
