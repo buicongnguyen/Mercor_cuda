@@ -7,6 +7,7 @@
   <title>How to Think Through CUDA Problems</title>
   <script src="./theme-toggle.js"></script>
   <script src="./book-navigation.js"></script>
+  <script src="./problem-solving-method.js" defer></script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -28,11 +29,13 @@
     <nav class="page-nav" aria-label="On this page">
       <span class="page-nav-label">On this page</span>
       <a href="#loop">Thinking loop</a>
+      <a href="#quick-check">60-second check</a>
       <a href="#contract">Contract</a>
       <a href="#ownership">Ownership</a>
       <a href="#synchronization">Synchronization</a>
       <a href="#evidence">Evidence</a>
       <a href="#answer">Answer structure</a>
+      <a href="#workbench">Workbench</a>
       <a href="#worked-trace">Worked trace</a>
       <a href="#drills">Drills</a>
     </nav>
@@ -87,6 +90,30 @@
         <article><strong>Proof exit</strong><span>Can every active thread reach required barriers safely?</span></article>
         <article><strong>Evidence exit</strong><span>What observation would prove my diagnosis wrong?</span></article>
       </div>
+    </section>
+
+    <section id="quick-check" class="section">
+      <h2>The 60-second reasoning check</h2>
+      <p class="section-note">Before editing code, make one defensible sentence for each card. A blank card is a signal to inspect, not to guess.</p>
+
+      <div class="method-quick-check" aria-label="Six-step CUDA reasoning checklist">
+        <article><span>1</span><div><strong>Contract</strong><p>What must be true for every shape, tail, layout, precision mode, and output?</p></div></article>
+        <article><span>2</span><div><strong>Ownership</strong><p>Which thread, warp, block, or grid owns every read, intermediate, and write?</p></div></article>
+        <article><span>3</span><div><strong>Proof</strong><p>Are bounds, writer rules, dependencies, barriers, and numeric identities valid?</p></div></article>
+        <article><span>4</span><div><strong>Evidence</strong><p>Which measured fact supports one bottleneck mechanism, and what could disprove it?</p></div></article>
+        <article><span>5</span><div><strong>Change</strong><p>What single change targets that mechanism, and which resource might get worse?</p></div></article>
+        <article><span>6</span><div><strong>Verify</strong><p>Which oracle, adversarial cases, sanitizer, timing method, and rejection rule will you use?</p></div></article>
+      </div>
+
+      <aside class="method-stop-box" aria-labelledby="method-stop-title">
+        <h3 id="method-stop-title">Stop before optimizing when…</h3>
+        <ul class="checklist">
+          <li>an output has zero or multiple uncoordinated owners;</li>
+          <li>some threads can skip a barrier required by other threads;</li>
+          <li>the only evidence is a source-code impression or one profiler counter;</li>
+          <li>the proposed change has no predicted metric and no falsification result.</li>
+        </ul>
+      </aside>
     </section>
 
     <section id="contract" class="section">
@@ -325,6 +352,74 @@ Tradeoff / reason to reject the change:</code></pre>
       </div>
     </section>
 
+    <section id="workbench" class="section">
+      <h2>Reasoning workbench — write before you reveal</h2>
+      <p class="section-note">
+        These are original CUDA practice scenarios, not official Mercor questions. Draft all six parts of the
+        reasoning chain; then compare your argument with a self-review rubric.
+      </p>
+
+      <div class="method-workbench" data-testid="reasoning-workbench">
+        <div class="method-workbench-head">
+          <div>
+            <label for="method-scenario"><strong>Practice scenario</strong></label>
+            <select id="method-scenario" data-testid="method-scenario">
+              <option value="reduction">Unsafe arbitrary-length reduction</option>
+              <option value="transpose">Correct but inefficient transpose</option>
+              <option value="fusion">Fused kernel that became slower</option>
+              <option value="softmax">Ragged stable softmax</option>
+            </select>
+          </div>
+          <p id="method-progress" class="method-progress" role="status" aria-live="polite">0 of 6 reasoning fields drafted</p>
+        </div>
+
+        <article class="method-scenario-card" aria-labelledby="method-scenario-title">
+          <p class="status warning">Unfamiliar task</p>
+          <h3 id="method-scenario-title">Unsafe arbitrary-length reduction</h3>
+          <p id="method-scenario-prompt"></p>
+          <dl id="method-scenario-facts" class="method-scenario-facts"></dl>
+        </article>
+
+        <div class="method-workbench-fields">
+          <label>Contract
+            <textarea data-field="contract" maxlength="4000" rows="5" placeholder="Shapes, layout, edge cases, precision, output, timing scope…"></textarea>
+          </label>
+          <label>Mapping and ownership
+            <textarea data-field="ownership" maxlength="4000" rows="5" placeholder="Work unit, index formula, readers, writers, shared values…"></textarea>
+          </label>
+          <label>Correctness proof
+            <textarea data-field="proof" maxlength="4000" rows="5" placeholder="Bounds, identities, writer rule, barriers, numerical safety…"></textarea>
+          </label>
+          <label>Evidence and hypothesis
+            <textarea data-field="evidence" maxlength="4000" rows="5" placeholder="Measured symptom → source mechanism → predicted counter…"></textarea>
+          </label>
+          <label>One controlled change
+            <textarea data-field="change" maxlength="4000" rows="5" placeholder="One mechanism, expected benefit, likely tradeoff…"></textarea>
+          </label>
+          <label>Verification and falsifier
+            <textarea data-field="verification" maxlength="4000" rows="5" placeholder="Oracle, edge cases, tools, timing, result that rejects the idea…"></textarea>
+          </label>
+        </div>
+
+        <div class="method-workbench-actions">
+          <button id="method-check" class="button" type="button" data-testid="method-check">Reveal self-review rubric</button>
+          <button id="method-reset" class="button secondary" type="button">Reset this scenario</button>
+        </div>
+        <p id="method-workbench-status" class="section-note" role="status" aria-live="polite">Complete all six fields to unlock the rubric.</p>
+
+        <section id="method-rubric" class="method-rubric" aria-labelledby="method-rubric-title" hidden>
+          <p class="status good">Self-review, not a predicted score</p>
+          <h3 id="method-rubric-title">Does your reasoning cover these decisions?</h3>
+          <ol id="method-rubric-list"></ol>
+        </section>
+
+        <p class="method-privacy">
+          <strong>Private by design:</strong> drafts stay in versioned local browser storage on this device.
+          Nothing on this page uploads or submits your answers.
+        </p>
+      </div>
+    </section>
+
     <section id="worked-trace" class="section">
       <h2>Worked reasoning trace — unfamiliar reduction</h2>
       <p>
@@ -423,7 +518,7 @@ Tradeoff / reason to reject the change:</code></pre>
   </main>
 
   <footer>
-    <p>Last updated: 2026-07-29. Unofficial reasoning guide for CUDA/GPU kernel optimization preparation.</p>
+    <p>Last updated: 2026-07-30. Unofficial reasoning guide for CUDA/GPU kernel optimization preparation.</p>
   </footer>
 </body>
 </html>

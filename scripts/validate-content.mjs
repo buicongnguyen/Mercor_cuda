@@ -9,6 +9,7 @@ const skillsPath = path.join(root, "docs", "gpu-kernel-skills.html");
 const codingPath = path.join(root, "docs", "coding-practice.html");
 const indexPath = path.join(root, "docs", "index.html");
 const methodPath = path.join(root, "docs", "problem-solving-method.html");
+const methodScriptPath = path.join(root, "docs", "problem-solving-method.js");
 const mockPath = path.join(root, "docs", "mock-assessment.html");
 const mockScriptPath = path.join(root, "docs", "mock-assessment.js");
 const stylesPath = path.join(root, "docs", "styles.css");
@@ -25,6 +26,7 @@ const skillsHtml = fs.readFileSync(skillsPath, "utf8");
 const codingHtml = fs.readFileSync(codingPath, "utf8");
 const indexHtml = fs.readFileSync(indexPath, "utf8");
 const methodHtml = fs.readFileSync(methodPath, "utf8");
+const methodScript = fs.readFileSync(methodScriptPath, "utf8");
 const mockHtml = fs.readFileSync(mockPath, "utf8");
 const mockScript = fs.readFileSync(mockScriptPath, "utf8");
 const stylesCss = fs.readFileSync(stylesPath, "utf8");
@@ -573,6 +575,41 @@ for (const [html, captionId] of requiredReasoningFigures) {
 check(codingHtml.indexOf('id="reasoning"') > 0 && codingHtml.indexOf('id="reasoning"') < codingHtml.indexOf('id="q1"'), "The visible reasoning atlas must appear before the coding problems.");
 check(studyFigureCount >= 28, `Expected at least 28 responsive study figures after adding the problem-solving method, found ${studyFigureCount}.`);
 check(indexHtml.includes('href="problem-solving-method.html"'), "The course hub must link to the problem-solving method.");
+check(
+  (methodHtml.match(/<script\b[^>]*src="\.\/problem-solving-method\.js"[^>]*><\/script>/g) || []).length === 1,
+  "The problem-solving method must load its workbench script exactly once."
+);
+check(methodHtml.includes('id="quick-check"'), "The problem-solving method needs the timed-use reasoning checklist.");
+check(methodHtml.includes('id="workbench"'), "The problem-solving method needs the active reasoning workbench.");
+check(
+  (methodHtml.match(/<textarea\b[^>]*data-field="/g) || []).length === 6,
+  "The reasoning workbench must preserve all six reasoning fields."
+);
+check(
+  (methodHtml.match(/<option\b[^>]*value="(?:reduction|transpose|fusion|softmax)"/g) || []).length === 4,
+  "The reasoning workbench must offer four distinct CUDA scenarios."
+);
+check(
+  methodHtml.includes("These are original CUDA practice scenarios, not official Mercor questions."),
+  "The reasoning workbench must distinguish original practice from official questions."
+);
+check(
+  methodHtml.includes("Nothing on this page uploads or submits your answers."),
+  "The reasoning workbench must state its local-only privacy boundary."
+);
+check(
+  methodScript.includes('const STORAGE_KEY = "cuda-reasoning-workbench:v1"'),
+  "The reasoning workbench needs a versioned local-storage key."
+);
+check(
+  methodScript.includes('fields.length !== FIELD_NAMES.length') && methodScript.includes("missingField.focus()"),
+  "The reasoning workbench must fail closed when fields are missing."
+);
+check(
+  !/\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\b/.test(methodScript),
+  "The reasoning workbench must not transmit learner drafts."
+);
+check(!methodScript.includes(".innerHTML"), "The reasoning workbench must not render learner content through innerHTML.");
 check(
   bookNavigation.indexOf('href: "problem-solving-method.html"') > 0 &&
     bookNavigation.indexOf('href: "problem-solving-method.html"') < bookNavigation.indexOf('href: "gpu-kernel-skills.html"'),
