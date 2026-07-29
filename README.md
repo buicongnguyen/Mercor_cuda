@@ -11,13 +11,15 @@ current instructions and integrity rules shown by the assessment provider.
 ## Study sequence
 
 1. Start at the [course hub](docs/index.html).
-2. Learn the machine model and profiler workflow in
+2. Learn the repeatable reasoning process in
+   [How to Think Through CUDA Problems](docs/problem-solving-method.html).
+3. Learn the machine model and profiler workflow in
    [GPU kernel skills](docs/gpu-kernel-skills.html).
-3. Use the reasoning atlas and solve the problems in
+4. Use the reasoning atlas and solve the problems in
    [coding practice](docs/coding-practice.html) before opening each solution.
-4. Take the [mock assessment](docs/mock-assessment.html) in blind or guided
+5. Take the [mock assessment](docs/mock-assessment.html) in blind or guided
    practice mode.
-5. Review missed skills, repeat weak topics, and retake with newly shuffled
+6. Review missed skills, repeat weak topics, and retake with newly shuffled
    answer choices and ordering-step pools.
 
 The live GitHub Pages build is available at:

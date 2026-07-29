@@ -8,6 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const skillsPath = path.join(root, "docs", "gpu-kernel-skills.html");
 const codingPath = path.join(root, "docs", "coding-practice.html");
 const indexPath = path.join(root, "docs", "index.html");
+const methodPath = path.join(root, "docs", "problem-solving-method.html");
 const mockPath = path.join(root, "docs", "mock-assessment.html");
 const mockScriptPath = path.join(root, "docs", "mock-assessment.js");
 const stylesPath = path.join(root, "docs", "styles.css");
@@ -23,6 +24,7 @@ const profilerTestPath = path.join(root, "tests", "test_ncu_compare.py");
 const skillsHtml = fs.readFileSync(skillsPath, "utf8");
 const codingHtml = fs.readFileSync(codingPath, "utf8");
 const indexHtml = fs.readFileSync(indexPath, "utf8");
+const methodHtml = fs.readFileSync(methodPath, "utf8");
 const mockHtml = fs.readFileSync(mockPath, "utf8");
 const mockScript = fs.readFileSync(mockScriptPath, "utf8");
 const stylesCss = fs.readFileSync(stylesPath, "utf8");
@@ -461,6 +463,7 @@ check(mockHtml.includes("Privacy and retention:"), "Mock assessment needs a loca
 
 const htmlDocuments = [
   { name: "index.html", filePath: indexPath, html: indexHtml },
+  { name: "problem-solving-method.html", filePath: methodPath, html: methodHtml },
   { name: "gpu-kernel-skills.html", filePath: skillsPath, html: skillsHtml },
   { name: "coding-practice.html", filePath: codingPath, html: codingHtml },
   { name: "mock-assessment.html", filePath: mockPath, html: mockHtml }
@@ -546,6 +549,13 @@ for (const document of htmlDocuments) {
 }
 
 const requiredReasoningFigures = [
+  [methodHtml, "method-loop-caption"],
+  [methodHtml, "contract-flow-caption"],
+  [methodHtml, "ownership-flow-caption"],
+  [methodHtml, "sync-sequence-caption"],
+  [methodHtml, "sync-decision-method-caption"],
+  [methodHtml, "profiler-logic-caption"],
+  [methodHtml, "worked-trace-caption"],
   [codingHtml, "answer-flow-caption"],
   [codingHtml, "sync-decision-caption"],
   [codingHtml, "collective-sequence-caption"],
@@ -561,7 +571,13 @@ for (const [html, captionId] of requiredReasoningFigures) {
   check(html.includes(`id="${captionId}"`), `Required reasoning figure ${captionId} is missing.`);
 }
 check(codingHtml.indexOf('id="reasoning"') > 0 && codingHtml.indexOf('id="reasoning"') < codingHtml.indexOf('id="q1"'), "The visible reasoning atlas must appear before the coding problems.");
-check(studyFigureCount >= 21, `Expected at least 21 responsive study figures after the reasoning update, found ${studyFigureCount}.`);
+check(studyFigureCount >= 28, `Expected at least 28 responsive study figures after adding the problem-solving method, found ${studyFigureCount}.`);
+check(indexHtml.includes('href="problem-solving-method.html"'), "The course hub must link to the problem-solving method.");
+check(
+  bookNavigation.indexOf('href: "problem-solving-method.html"') > 0 &&
+    bookNavigation.indexOf('href: "problem-solving-method.html"') < bookNavigation.indexOf('href: "gpu-kernel-skills.html"'),
+  "The problem-solving method must appear before the skills chapter in the book navigation."
+);
 
 check(quizCount >= 116, `Quiz bank unexpectedly shrank below its 116-question baseline; found ${quizCount}.`);
 check(codingProblems.length >= 16, `Coding bank unexpectedly shrank below its 16-problem baseline; found ${codingProblems.length}.`);

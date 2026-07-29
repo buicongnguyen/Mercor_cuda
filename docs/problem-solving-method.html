@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A repeatable CUDA problem-solving method for assessments: extract the contract, map data ownership, prove synchronization, diagnose evidence, optimize, and verify.">
+  <title>How to Think Through CUDA Problems</title>
+  <script src="./theme-toggle.js"></script>
+  <script src="./book-navigation.js"></script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">GPU kernel optimization study hub</p>
+      <h1>How to Think Through CUDA Problems</h1>
+    </div>
+    <nav class="site-nav" aria-label="Site navigation">
+      <a href="index.html">Hub</a>
+      <a href="gpu-kernel-skills.html">Skills &amp; MCQ</a>
+      <a href="coding-practice.html">Coding</a>
+      <a href="mock-assessment.html">Mock Assessment</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <nav class="page-nav" aria-label="On this page">
+      <span class="page-nav-label">On this page</span>
+      <a href="#loop">Thinking loop</a>
+      <a href="#contract">Contract</a>
+      <a href="#ownership">Ownership</a>
+      <a href="#synchronization">Synchronization</a>
+      <a href="#evidence">Evidence</a>
+      <a href="#answer">Answer structure</a>
+      <a href="#worked-trace">Worked trace</a>
+      <a href="#drills">Drills</a>
+    </nav>
+
+    <section class="section intro">
+      <p class="status good">Reasoning before syntax</p>
+      <h2>A method you can reuse under pressure</h2>
+      <p>
+        A strong CUDA answer is not a bag of optimizations. It is a short proof followed by a measured
+        engineering decision. Use the same order every time: define what must be true, assign work and data,
+        prove safety, identify the limiting mechanism, change one mechanism, and verify the complete contract
+        again. If you cannot explain one of those transitions, do not type the optimization yet.
+      </p>
+      <div class="method-rule">
+        <strong>Default sentence:</strong>
+        <span>“First I will make the contract and ownership explicit; then I will prove correctness; only then will I use profiler evidence to choose one change.”</span>
+      </div>
+    </section>
+
+    <section id="loop" class="section">
+      <h2>The seven-state thinking loop</h2>
+      <p class="section-note">Move forward only when the exit question for the current state has a defensible answer.</p>
+
+      <figure class="study-figure" aria-labelledby="method-loop-caption">
+        <figcaption id="method-loop-caption">State machine — from unknown kernel to verified decision</figcaption>
+        <p class="sr-only">Seven states progress from unknown through contracted, mapped, proven, measured, changed, and verified. Failed proof returns to mapping; failed verification returns to the changed state or contract.</p>
+        <div class="method-state-map">
+          <div class="method-state warn"><strong>0 · Unknown</strong><span>Read without assuming the code is correct.</span></div>
+          <div class="method-state-arrow" aria-hidden="true">→</div>
+          <div class="method-state"><strong>1 · Contracted</strong><span>Shapes, layout, tails, precision, result, timing scope.</span></div>
+          <div class="method-state-arrow" aria-hidden="true">→</div>
+          <div class="method-state"><strong>2 · Mapped</strong><span>Work unit, indices, reads, writes, ownership.</span></div>
+          <div class="method-state-arrow" aria-hidden="true">→</div>
+          <div class="method-state"><strong>3 · Proven</strong><span>Bounds, barriers, dependencies, numeric safety.</span></div>
+          <div class="method-state-arrow" aria-hidden="true">→</div>
+          <div class="method-state"><strong>4 · Measured</strong><span>Time plus counters identify a plausible mechanism.</span></div>
+          <div class="method-state-arrow" aria-hidden="true">→</div>
+          <div class="method-state accent"><strong>5 · Changed</strong><span>One controlled change targets that mechanism.</span></div>
+          <div class="method-state-arrow" aria-hidden="true">→</div>
+          <div class="method-state accent"><strong>6 · Verified</strong><span>Oracle, sanitizer, timing, and tradeoff all pass.</span></div>
+        </div>
+        <div class="method-return-path">
+          <span><strong>Proof fails:</strong> return to mapping.</span>
+          <span><strong>Evidence is ambiguous:</strong> design a separating experiment.</span>
+          <span><strong>Verification fails:</strong> revert or revise the change.</span>
+        </div>
+      </figure>
+
+      <div class="method-exit-grid">
+        <article><strong>Contract exit</strong><span>Can I state the behavior without referring to this implementation?</span></article>
+        <article><strong>Mapping exit</strong><span>Can I name exactly who owns every output and shared value?</span></article>
+        <article><strong>Proof exit</strong><span>Can every active thread reach required barriers safely?</span></article>
+        <article><strong>Evidence exit</strong><span>What observation would prove my diagnosis wrong?</span></article>
+      </div>
+    </section>
+
+    <section id="contract" class="section">
+      <h2>Pass 1 — turn the prompt into a contract</h2>
+      <p>
+        Do not begin with a block size. Begin by translating the prompt into invariants and adversarial cases.
+        This prevents a fast answer to the wrong problem.
+      </p>
+
+      <div class="table-wrap">
+        <table class="method-table">
+          <thead>
+            <tr><th>Question</th><th>What to write down</th><th>Failure it prevents</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>What are the shapes and strides?</td><td>Logical dimensions, physical pitch/stride, contiguous axis</td><td>Correct indexing into the wrong layout</td></tr>
+            <tr><td>What may be empty or partial?</td><td><code>n=0</code>, tails, ragged rows, partial tiles</td><td>Zero-grid launches, out-of-bounds access, divergent barriers</td></tr>
+            <tr><td>What is the numerical contract?</td><td>Input domain, accumulator type, tolerance, determinism</td><td>Overflow, unstable softmax, invalid bitwise comparison</td></tr>
+            <tr><td>Who initializes and owns output?</td><td>Overwrite vs accumulate, identity value, aliasing rules</td><td>Stale output and cross-block races</td></tr>
+            <tr><td>What counts as elapsed time?</td><td>Kernel only or end to end; warm-up; synchronization point</td><td>False speedup from asynchronous launch timing</td></tr>
+            <tr><td>What architectures matter?</td><td>Compute capability, portability target, resource limits</td><td>Accidental dependence on one GPU</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="study-figure" aria-labelledby="contract-flow-caption">
+        <figcaption id="contract-flow-caption">Logic decision — decide whether you understand the problem</figcaption>
+        <p class="sr-only">A decision flow asks whether the output can be described independently, whether edge cases are enumerated, and whether a CPU oracle exists before allowing kernel design.</p>
+        <div class="method-decision">
+          <div class="method-decision-node question"><strong>Can I describe the output without CUDA words?</strong><span>Example: one stable probability vector per row, padded positions are zero.</span></div>
+          <div class="method-decision-branches">
+            <div>
+              <span class="method-branch-label no">No</span>
+              <div class="method-decision-node warn"><strong>Clarify the contract</strong><span>Ask about layout, tails, precision, aliasing, and timing.</span></div>
+            </div>
+            <div>
+              <span class="method-branch-label yes">Yes</span>
+              <div class="method-decision-node question"><strong>Do I have boundary cases and an oracle?</strong><span>Empty, one element, warp boundary, block boundary, non-multiple, adversarial values.</span></div>
+              <div class="method-decision-branches compact">
+                <div><span class="method-branch-label no">No</span><div class="method-decision-node warn"><strong>Write tests first</strong><span>A kernel without a falsifier is a guess.</span></div></div>
+                <div><span class="method-branch-label yes">Yes</span><div class="method-decision-node accent"><strong>Proceed to mapping</strong><span>Now choose the parallel work unit.</span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </figure>
+    </section>
+
+    <section id="ownership" class="section">
+      <h2>Pass 2 — map work, data, and ownership</h2>
+      <p>
+        For each value, say who reads it, who writes it, and how many writers are legal. Most CUDA bugs become
+        obvious when ownership is written down before code.
+      </p>
+
+      <figure class="study-figure" aria-labelledby="ownership-flow-caption">
+        <figcaption id="ownership-flow-caption">Data flow — one block processes one ragged softmax row</figcaption>
+        <p class="sr-only">A row and its valid length enter one block. Threads load strided elements, cooperatively reduce a maximum and exponential sum, normalize valid elements, and write zero to padding.</p>
+        <div class="method-dataflow">
+          <div class="method-data-node"><strong>Input row + length</strong><span><code>x[row, 0:stride]</code>, <code>length[row]</code></span></div>
+          <div class="flow-arrow" aria-hidden="true"></div>
+          <div class="method-data-node"><strong>Thread-strided loads</strong><span>Each valid column has one reader lane.</span></div>
+          <div class="flow-arrow" aria-hidden="true"></div>
+          <div class="method-data-node shared"><strong>Block max</strong><span>All threads contribute; block owns one scalar.</span></div>
+          <div class="flow-arrow" aria-hidden="true"></div>
+          <div class="method-data-node shared"><strong>Block exp sum</strong><span>Use <code>exp(x-max)</code>; uniform barriers.</span></div>
+          <div class="flow-arrow" aria-hidden="true"></div>
+          <div class="method-data-node accent"><strong>Output row</strong><span>One writer per valid element; padding becomes zero.</span></div>
+        </div>
+      </figure>
+
+      <div class="method-owner-grid">
+        <article>
+          <span class="status good">Thread</span>
+          <h3>Independent element</h3>
+          <p>Use when one output depends on data one thread can own without communication.</p>
+          <code>owner = global_thread_id</code>
+        </article>
+        <article>
+          <span class="status good">Warp</span>
+          <h3>Small cooperative group</h3>
+          <p>Use when lanes exchange values and the dependency fits a warp-level collective.</p>
+          <code>scope = active mask</code>
+        </article>
+        <article>
+          <span class="status good">Block</span>
+          <h3>Tile or row</h3>
+          <p>Use when shared memory and block-wide barriers are sufficient for cooperation.</p>
+          <code>scope = one CTA</code>
+        </article>
+        <article>
+          <span class="status warning">Grid / multi-kernel</span>
+          <h3>Global dependency</h3>
+          <p>Use atomics, cooperative launch, or a second kernel; ordinary block barriers cannot order blocks.</p>
+          <code>scope must be explicit</code>
+        </article>
+      </div>
+
+      <div class="method-rule">
+        <strong>Ownership sentence:</strong>
+        <span>“Block <code>b</code> owns output row <code>b</code>; thread <code>t</code> owns columns <code>t + k·blockDim.x</code>; the block collectively owns the reduction scalars.”</span>
+      </div>
+    </section>
+
+    <section id="synchronization" class="section">
+      <h2>Pass 3 — prove bounds and synchronization</h2>
+      <p>
+        A barrier is not a repair tool. It is a contract: every participating thread reaches the same dynamic
+        barrier after its writes and before dependent reads. First identify the data dependency, then choose the
+        narrowest valid synchronization scope.
+      </p>
+
+      <figure class="study-figure" aria-labelledby="sync-sequence-caption">
+        <figcaption id="sync-sequence-caption">Sequence diagram — a safe block-wide reduction phase</figcaption>
+        <p class="sr-only">Host validates launch and initializes output. All block threads load a value or identity, all reach a barrier, active threads combine values, all reach repeated barriers, thread zero publishes, and the host checks completion.</p>
+        <div class="method-sequence">
+          <div class="method-sequence-row">
+            <strong>Host</strong>
+            <span class="active">Validate <code>n</code></span><span>Launch</span><span></span><span></span><span></span><span class="active">Check + oracle</span>
+          </div>
+          <div class="method-sequence-row">
+            <strong>All threads</strong>
+            <span></span><span class="active">Load value or identity</span><span class="guard">Barrier A</span><span class="active">Combine per stride</span><span class="guard">Barrier B…</span><span></span>
+          </div>
+          <div class="method-sequence-row">
+            <strong>Thread 0</strong>
+            <span></span><span></span><span></span><span></span><span></span><span class="active">Publish block result</span>
+          </div>
+          <div class="method-sequence-row">
+            <strong>Invariant</strong>
+            <span>Legal grid</span><span>Every slot defined</span><span>Writes visible</span><span>No read-before-write</span><span>Uniform participation</span><span>One legal writer</span>
+          </div>
+        </div>
+      </figure>
+
+      <figure class="study-figure" aria-labelledby="sync-decision-method-caption">
+        <figcaption id="sync-decision-method-caption">Logic decision — choose synchronization from the dependency</figcaption>
+        <p class="sr-only">The flow asks whether threads communicate, whether they are in one warp, one block, or multiple blocks, and selects no barrier, warp synchronization, block synchronization, or a grid-level mechanism accordingly.</p>
+        <div class="flow-row method-sync-flow">
+          <div class="flow-step"><strong>Do threads communicate?</strong><span>No → no synchronization for that value.</span></div>
+          <div class="flow-arrow" aria-hidden="true"></div>
+          <div class="flow-step"><strong>Same active warp?</strong><span>Use a mask-correct warp collective or <code>__syncwarp</code>.</span></div>
+          <div class="flow-arrow" aria-hidden="true"></div>
+          <div class="flow-step"><strong>Same block?</strong><span>Use shared memory plus a uniform block barrier.</span></div>
+          <div class="flow-arrow" aria-hidden="true"></div>
+          <div class="flow-step warn"><strong>Multiple blocks?</strong><span>Atomic, cooperative grid sync, or kernel boundary.</span></div>
+        </div>
+      </figure>
+
+      <div class="method-proof-grid">
+        <article><strong>Bounds proof</strong><span>Every global address is guarded or maps to an explicit identity.</span></article>
+        <article><strong>Participation proof</strong><span>No thread returns before a barrier that its block may execute.</span></article>
+        <article><strong>Visibility proof</strong><span>The chosen primitive orders the producer and consumer at the correct scope.</span></article>
+        <article><strong>Writer proof</strong><span>Each destination has one writer or a documented atomic/reduction rule.</span></article>
+      </div>
+    </section>
+
+    <section id="evidence" class="section">
+      <h2>Pass 4 — turn profiler counters into a causal claim</h2>
+      <p>
+        A metric is evidence only when it connects source behavior to elapsed time and predicts the result of a
+        controlled experiment. High occupancy is not automatically good; high L2 hit rate is not automatically
+        useful; a stall label is not automatically the root cause.
+      </p>
+
+      <figure class="study-figure" aria-labelledby="profiler-logic-caption">
+        <figcaption id="profiler-logic-caption">Decision flow — classify before choosing an optimization</figcaption>
+        <p class="sr-only">Correctness and timing are checked first. The flow then separates launch overhead, memory throughput or access inefficiency, compute throughput or dependencies, and synchronization imbalance, with a matching experiment for each branch.</p>
+        <div class="method-profiler-tree">
+          <div class="method-decision-node question"><strong>Is output correct and elapsed time measured around completed work?</strong><span>If no, stop: the profile cannot support an optimization claim.</span></div>
+          <div class="method-profiler-columns">
+            <article>
+              <strong>Short kernels / many launches</strong>
+              <span>Mechanism: launch and orchestration overhead.</span>
+              <code>Experiment: fuse or graph the same work</code>
+            </article>
+            <article>
+              <strong>Memory path near a ceiling</strong>
+              <span>Mechanism: traffic volume, coalescing, cache level, or replay.</span>
+              <code>Experiment: change bytes, layout, or reuse</code>
+            </article>
+            <article>
+              <strong>Compute path near a ceiling</strong>
+              <span>Mechanism: instruction throughput or long dependency chain.</span>
+              <code>Experiment: change math or independent work</code>
+            </article>
+            <article>
+              <strong>Neither path is busy</strong>
+              <span>Mechanism: latency, barriers, imbalance, insufficient eligible warps.</span>
+              <code>Experiment: inspect stalls + source correlation</code>
+            </article>
+          </div>
+        </div>
+      </figure>
+
+      <div class="method-claim">
+        <span><strong>Observation</strong><em>Global-load sectors per request are high.</em></span>
+        <span aria-hidden="true">→</span>
+        <span><strong>Mechanism</strong><em>Adjacent lanes access a strided dimension, causing extra sectors.</em></span>
+        <span aria-hidden="true">→</span>
+        <span><strong>Prediction</strong><em>Remapping lanes to contiguous columns reduces sectors and time.</em></span>
+        <span aria-hidden="true">→</span>
+        <span><strong>Falsifier</strong><em>If sectors fall but time does not, this traffic was not limiting.</em></span>
+      </div>
+
+      <div class="method-rule">
+        <strong>Profiler sentence:</strong>
+        <span>“Metric M changed because source behavior X changed; if X is limiting, controlled variant Y should change time while preserving the contract.”</span>
+      </div>
+    </section>
+
+    <section id="answer" class="section">
+      <h2>Pass 5 — communicate a complete answer</h2>
+      <p class="section-note">Use this order in code reviews, debugging tasks, optimization memos, and live coding.</p>
+
+      <div class="method-answer-grid">
+        <article><span>1</span><div><strong>Restate the contract</strong><p>Shapes, layout, edge cases, precision, output ownership, and timing scope.</p></div></article>
+        <article><span>2</span><div><strong>Name the mapping</strong><p>Work unit, index formula, one sentence of data ownership.</p></div></article>
+        <article><span>3</span><div><strong>Prove correctness</strong><p>Bounds, identities, writer rule, synchronization, and numeric stability.</p></div></article>
+        <article><span>4</span><div><strong>State the current bottleneck hypothesis</strong><p>Connect source behavior to time and supporting metrics.</p></div></article>
+        <article><span>5</span><div><strong>Make one controlled change</strong><p>Explain the intended mechanism and likely tradeoff.</p></div></article>
+        <article><span>6</span><div><strong>Give the verification plan</strong><p>Oracle, adversarial cases, sanitizer tools, event timing, repetitions, and comparison.</p></div></article>
+      </div>
+
+      <div class="method-answer-template">
+        <h3>Reusable answer skeleton</h3>
+        <pre><code>Contract:
+Mapping and ownership:
+Correctness proof:
+Observed evidence:
+Bottleneck hypothesis:
+One proposed change:
+Falsification experiment:
+Correctness and performance verification:
+Tradeoff / reason to reject the change:</code></pre>
+      </div>
+    </section>
+
+    <section id="worked-trace" class="section">
+      <h2>Worked reasoning trace — unfamiliar reduction</h2>
+      <p>
+        Prompt: “Optimize a kernel that sums arbitrary-length FP32 input into one scalar.” The existing code
+        uses multiple blocks, early-returns tail threads, performs a shared-memory tree, and writes
+        <code>*out += scratch[0]</code>.
+      </p>
+
+      <figure class="study-figure" aria-labelledby="worked-trace-caption">
+        <figcaption id="worked-trace-caption">Flow of thinking — diagnose before rewriting</figcaption>
+        <p class="sr-only">The trace extracts an arbitrary-length scalar-sum contract, identifies block and thread ownership, finds early-return barrier divergence and a cross-block output race, repairs correctness, validates, profiles, then considers a second-pass versus atomic tradeoff.</p>
+        <div class="method-trace">
+          <div><strong>Contract</strong><span>Any <code>n ≥ 0</code>; every element exactly once; documented FP32 tolerance; output initialized.</span></div>
+          <div><strong>Mapping</strong><span>Thread owns a grid-stride subset; block owns one partial sum; grid owns the final scalar.</span></div>
+          <div class="warn"><strong>Proof failure 1</strong><span>Tail threads return before barriers → remaining threads can deadlock or observe undefined shared values.</span></div>
+          <div class="warn"><strong>Proof failure 2</strong><span>Plain cross-block <code>+=</code> has multiple writers → global race.</span></div>
+          <div><strong>Correctness repair</strong><span>Inactive lanes contribute zero and stay through barriers; combine block sums with atomic add or a second kernel.</span></div>
+          <div><strong>Verification gate</strong><span>CPU double oracle; <code>n={0,1,31,32,33,255,256,257,1000003}</code>; memcheck, racecheck, synccheck.</span></div>
+          <div class="accent"><strong>Only now optimize</strong><span>Compare atomic contention against a two-pass design on the target sizes and GPU.</span></div>
+        </div>
+      </figure>
+
+      <div class="method-rule">
+        <strong>Strong conclusion:</strong>
+        <span>“The first task is not choosing a faster reduction primitive; it is restoring uniform barrier participation and a legal grid-wide combine. Performance comparisons begin after those contracts pass.”</span>
+      </div>
+    </section>
+
+    <section id="drills" class="section">
+      <h2>Reasoning drills</h2>
+      <p class="section-note">Answer each without code first. Open the checklist only after you have a complete reasoning chain.</p>
+
+      <div class="method-drills">
+        <details>
+          <summary>1 · A transpose is correct but global-load sectors per request are high</summary>
+          <p>State the likely lane-to-address mapping, one layout change, the metric prediction, and what result would falsify your diagnosis.</p>
+          <ul class="checklist">
+            <li>Trace addresses for one warp in bytes, not just element indices.</li>
+            <li>Separate load coalescing from shared-memory bank conflicts on the store path.</li>
+            <li>Predict sectors and elapsed time; if only sectors improve, look for the actual limiter.</li>
+          </ul>
+        </details>
+        <details>
+          <summary>2 · A fused kernel moves fewer bytes but runs slower</summary>
+          <p>Explain why “less traffic” is insufficient and design a controlled comparison.</p>
+          <ul class="checklist">
+            <li>Check registers, spills, active warps, eligible warps, instruction count, and end-to-end time.</li>
+            <li>Keep shapes, inputs, clocks, builds, and timing scope identical.</li>
+            <li>Test a smaller fusion boundary or shortened live ranges.</li>
+          </ul>
+        </details>
+        <details>
+          <summary>3 · A block-wide scan fails only for 257 elements</summary>
+          <p>Use the contract, ownership, and barrier proofs to narrow the bug before changing the algorithm.</p>
+          <ul class="checklist">
+            <li>Inspect partial-block identities and whether any tail lane returns early.</li>
+            <li>Check array sizing and every read of the previous stride.</li>
+            <li>Use memcheck, racecheck, and synccheck before profiling.</li>
+          </ul>
+        </details>
+        <details>
+          <summary>4 · Occupancy rises from 37% to 75%, but time is unchanged</summary>
+          <p>Decide what the measurement proves and what it does not prove.</p>
+          <ul class="checklist">
+            <li>Occupancy is a resource/context metric, not the objective.</li>
+            <li>Check whether eligible warps, issue rate, and the limiting pipeline changed.</li>
+            <li>Reject the optimization if it adds complexity without end-to-end value.</li>
+          </ul>
+        </details>
+      </div>
+
+      <h3 class="sub">Use the method in the rest of the course</h3>
+      <div class="doc-grid">
+        <a class="doc-link featured" href="gpu-kernel-skills.html">
+          <strong>Learn the machine evidence</strong>
+          <span>Build the vocabulary needed to explain why a mapping or metric matters.</span>
+        </a>
+        <a class="doc-link featured" href="coding-practice.html#reasoning">
+          <strong>Apply it to 16 kernels</strong>
+          <span>Write the contract and ownership sentence before opening any solution.</span>
+        </a>
+        <a class="doc-link featured" href="mock-assessment.html">
+          <strong>Use it under assessment pressure</strong>
+          <span>Structure every response as proof, evidence, controlled change, and verification.</span>
+        </a>
+      </div>
+
+      <h3 class="sub">Authoritative references</h3>
+      <div class="sources">
+        <a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/contents.html" target="_blank" rel="noopener">CUDA C++ Best Practices Guide</a>
+        <a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/contents.html" target="_blank" rel="noopener">CUDA C++ Programming Guide</a>
+        <a href="https://docs.nvidia.com/nsight-compute/NsightCompute/index.html" target="_blank" rel="noopener">Nsight Compute documentation</a>
+        <a href="https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html" target="_blank" rel="noopener">Compute Sanitizer</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>Last updated: 2026-07-29. Unofficial reasoning guide for CUDA/GPU kernel optimization preparation.</p>
+  </footer>
+</body>
+</html>

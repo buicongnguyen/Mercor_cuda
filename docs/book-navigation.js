@@ -8,23 +8,30 @@
       description: "Plan the path from machine model to timed rehearsal."
     },
     {
-      href: "gpu-kernel-skills.html",
+      href: "problem-solving-method.html",
       chapter: "Chapter 1",
-      label: "1 · Learn and drill",
+      label: "1 · How to think",
+      short: "Problem-solving method",
+      description: "Use a repeatable path from contract and proof to measured change."
+    },
+    {
+      href: "gpu-kernel-skills.html",
+      chapter: "Chapter 2",
+      label: "2 · Learn and drill",
       short: "Skills & MCQ",
       description: "Build the CUDA machine model and diagnose profiler evidence."
     },
     {
       href: "coding-practice.html",
-      chapter: "Chapter 2",
-      label: "2 · Write kernels",
+      chapter: "Chapter 3",
+      label: "3 · Write kernels",
       short: "Coding practice",
       description: "Turn contracts and ownership into correct, testable kernels."
     },
     {
       href: "mock-assessment.html",
-      chapter: "Chapter 3",
-      label: "3 · Rehearse",
+      chapter: "Chapter 4",
+      label: "4 · Rehearse",
       short: "Mock assessment",
       description: "Practice unfamiliar-kernel judgment under realistic constraints."
     }
